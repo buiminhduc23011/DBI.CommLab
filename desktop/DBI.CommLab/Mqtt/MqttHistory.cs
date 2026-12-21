@@ -63,6 +63,7 @@ public sealed class MqttHistory
     }
 
     public MqttEvent? Latest(string topic) => _topics.GetValueOrDefault(topic)?.Entries.Last?.Value.Value;
+    public int CountFor(string topic) => _topics.GetValueOrDefault(topic)?.Entries.Count ?? 0;
 
     public IEnumerable<MqttEvent> For(string topic)
     {

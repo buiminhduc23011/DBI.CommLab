@@ -11,6 +11,8 @@
 
   <ItemGroup>
     <Compile Include="../Fixtures/ModbusSimulator.cs" Link="ModbusSimulator.cs" />
+    <Compile Include="../Fixtures/MqttBroker.cs" Link="MqttBroker.cs" />
+    <PackageReference Include="MQTTnet.Server" Version="5.1.0.1559" />
     <ProjectReference Include="../../desktop/DBI.CommLab/DBI.CommLab.csproj" />
   </ItemGroup>
 </Project>

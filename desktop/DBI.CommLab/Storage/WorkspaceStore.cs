@@ -4,13 +4,15 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using DBI.CommLab.Legacy;
 using DBI.CommLab.Models;
+using DBI.CommLab.Mqtt;
 
 namespace DBI.CommLab.Storage;
 
 public sealed partial class WorkspaceDocument
 {
-    [JsonRequired] public int SchemaVersion { get; init; } = 1;
+    [JsonInclude, JsonRequired] public int SchemaVersion { get; internal set; } = 2;
     [JsonRequired] public List<PlcProfile> Profiles { get; init; } = [];
+    public List<BrokerProfile> Brokers { get; init; } = [];
     [JsonIgnore] internal string? Revision { get; set; }
 }
 
@@ -63,10 +65,19 @@ public sealed partial class WorkspaceStore(string root)
     {
         var document = JsonSerializer.Deserialize<WorkspaceDocument>(bytes, Json)
             ?? throw new InvalidDataException("Missing workspace data.");
-        if (document.SchemaVersion != 1 || document.Profiles is null)
+        if (document.SchemaVersion is not (1 or 2) || document.Profiles is null || document.Brokers is null)
             throw new InvalidDataException("Unknown workspace format.");
         // Do not let model initializers silently replace missing fields in native data.
         using var parsed = JsonDocument.Parse(bytes);
+        if (parsed.RootElement.TryGetProperty("brokers", out _) != (document.SchemaVersion == 2))
+            throw new InvalidDataException("Broker data does not match the workspace version.");
+        var brokerIds = new HashSet<string>(StringComparer.Ordinal);
+        var clientIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var broker in document.Brokers)
+            if (broker is null || broker.Error != null || !brokerIds.Add(broker.Id) || !clientIds.Add(broker.ClientId))
+                throw new InvalidDataException("Invalid broker configuration or duplicate ID.");
+        // Convert v1 in memory only. An explicit save preserves the original bytes as the previous revision.
+        document.SchemaVersion = 2;
         var profiles = parsed.RootElement.GetProperty("profiles");
         foreach (var p in profiles.EnumerateArray())
         {

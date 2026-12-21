@@ -85,6 +85,7 @@ public partial class MainWindow
                 if (!FlushLayout()) return;
                 IsEnabled = false;
                 if (!await _session.ActivateAsync(id, Decide, DisconnectPlc)) return;
+                await ReconcileBrokers();
                 _views.Clear();
                 Log("Workspace", $"Activated {_session.ActiveProfile?.Name} offline.");
             }

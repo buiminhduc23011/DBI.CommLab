@@ -161,8 +161,14 @@ public sealed partial class MqttSession
                 // connection, restore only the last confirmed filters, never the publish.
                 var failure = Failure(link, ex);
                 if (link.Client.IsConnected) link.Lost.TrySetResult(failure);
-                outcome = generation.HasValue ? Uncertain :
-                    token.IsCancellationRequested || link.End.IsCancellationRequested ? Cancelled : failure;
+                // Retire also cancels link.End. That is not a user cancellation.
+                // Retain the protocol verdict even if teardown ran before the SDK continuation.
+                if (generation.HasValue) outcome = Uncertain;
+                else if (link.Adapter.Malformed || link.Adapter.TooLarge) outcome = failure;
+                else if (token.IsCancellationRequested) outcome = Cancelled;
+                else if (link.Lost.Task.IsCompletedSuccessfully)
+                    outcome = await link.Lost.Task.ConfigureAwait(false);
+                else outcome = link.End.IsCancellationRequested ? Cancelled : failure;
             }
             lock (_gate)
             {

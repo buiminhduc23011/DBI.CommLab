@@ -79,6 +79,8 @@ public sealed class WorkspaceLayout
         var layout = new WorkspaceLayout { ActiveProfileId = p?.Id };
         if (p?.WatchTables.FirstOrDefault() is { } table)
             layout.Open(ViewId.Watch(p.Id, table.Id));
+        else if (data.Brokers.FirstOrDefault() is { } broker)
+            layout.Open(ViewId.Broker(broker.Id));
         return layout;
     }
 
@@ -180,7 +182,8 @@ public sealed class WorkspaceLayout
         {
             if (id.Kind == "watch-table" &&
                 data.Profiles.Any(p => p.Id == id.Owner && p.WatchTables.Any(t => t.Id == id.TableId))) continue;
-            if (id.Kind == "mqtt-explorer" && id.TableId is null && brokerExists?.Invoke(id.Owner) == true) continue;
+            if (id.Kind == "mqtt-explorer" && id.TableId is null &&
+                (brokerExists?.Invoke(id.Owner) ?? data.Brokers.Any(b => b.Id == id.Owner))) continue;
             missing = true;
             Close(id);
         }

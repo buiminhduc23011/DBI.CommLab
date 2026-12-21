@@ -34,6 +34,7 @@ public partial class MainWindow : Window
         BuildActions();
         InitializeOutput();
         InitializePlc();
+        InitializeBrokers();
         _layoutSave.Tick += (_, _) => FlushLayout();
         PreviewKeyDown += HandleShortcut;
         Closing += BeforeClose;
@@ -67,9 +68,10 @@ public partial class MainWindow : Window
         IsEnabled = false;
         await System.Windows.Threading.Dispatcher.Yield();
         _poll.Stop();
+        _brokerPoll.Stop();
         _plc.Updated -= RefreshPlc;
-        try { await _plc.DisposeAsync(); }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "PLC disconnect error"); }
+        try { await Task.WhenAll(_plc.DisposeAsync().AsTask(), _mqtt.DisposeAsync().AsTask()); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Session disconnect error"); }
         _closed = true;
         Close();
     }
@@ -83,10 +85,11 @@ public partial class MainWindow : Window
         try
         {
             _session = await Task.Run(() => new WorkspaceSession(_store));
+            await ReconcileBrokers();
             ApplyTheme();
             if (_session.Warning != null) Notify(_session.Warning, true);
             Render();
-            Log("Workspace", $"Opened offline · {_document!.Profiles.Count} PLC profiles.");
+            Log("Workspace", $"Opened offline · {_document!.Profiles.Count} PLC profiles · {_document.Brokers.Count} MQTT brokers.");
         }
         catch (Exception error)
         {
@@ -149,6 +152,9 @@ public partial class MainWindow : Window
             }, () => _session != null && !_storageBusy && !_session.Changing && (enabled?.Invoke() ?? true));
 
         Register("NewProfile", "New PLC", "\uE710", NewProfile);
+        Register("NewBroker", "New broker", "\uE710", () => ConfigureBroker(null));
+        Register("BrokerSettings", "Broker settings", "\uE713", () => ConfigureBroker(CurrentBroker), CanEditBroker);
+        Register("DeleteBroker", "Delete broker…", "\uE74D", DeleteBroker, CanEditBroker);
         Register("PlcSettings", "PLC settings", "\uE713", EditProfile, () => _session?.ActiveProfile != null && PlcOffline);
         Register("DeleteProfile", "Delete PLC…", "\uE74D", DeleteProfile, () => _session?.ActiveProfile != null && PlcOffline);
         Register("Start", "Start", "\uE768", StartPlc, () => _session?.ActiveProfile is { } p &&
@@ -182,10 +188,13 @@ public partial class MainWindow : Window
 
         FileMenu.Items.Insert(0, MenuFor("NewProfile"));
         FileMenu.Items.Insert(1, MenuFor("NewTable"));
-        FileMenu.Items.Insert(2, MenuFor("Save", "Ctrl+S"));
-        FileMenu.Items.Insert(3, new Separator());
+        FileMenu.Items.Insert(2, MenuFor("NewBroker"));
+        FileMenu.Items.Insert(3, MenuFor("Save", "Ctrl+S"));
+        FileMenu.Items.Insert(4, new Separator());
         foreach (var id in new[] { "RenameTable", "DeleteTable" }) EditMenu.Items.Add(MenuFor(id));
         foreach (var id in new[] { "PlcSettings", "Start", "Stop", "DeleteProfile" }) ConnectionMenu.Items.Add(MenuFor(id));
+        ConnectionMenu.Items.Add(new Separator());
+        foreach (var id in new[] { "BrokerSettings", "DeleteBroker" }) ConnectionMenu.Items.Add(MenuFor(id));
         foreach (var id in new[] { "Explorer", "Output", "Theme", "Reset" }) ViewMenu.Items.Add(MenuFor(id));
         foreach (var id in new[] { "SplitRight", "SplitBelow", "Merge", "Other", "Earlier", "Later", "Next", "CloseTab" })
             WindowMenu.Items.Add(MenuFor(id, id switch { "Next" => "Ctrl+Tab", "CloseTab" => "Ctrl+W", _ => "" }));
@@ -193,7 +202,7 @@ public partial class MainWindow : Window
         SessionTools.Children.Add(ToolFor("PlcSettings", true));
         SessionTools.Children.Add(ToolFor("Start"));
         SessionTools.Children.Add(ToolFor("Stop"));
-        foreach (var id in new[] { "Explorer", "Output", "SplitRight", "SplitBelow", "Theme" })
+        foreach (var id in new[] { "Explorer", "Output", "SplitRight", "SplitBelow", "Other", "Theme" })
             ViewTools.Children.Add(ToolFor(id, true));
     }
 
@@ -246,9 +255,9 @@ public partial class MainWindow : Window
 
     private async void ImportClick(object sender, RoutedEventArgs e)
     {
-        if (_storageBusy || _plc.State != Runtime.PlcState.Offline || _session?.Dirty == true)
+        if (_storageBusy || _plc.State != Runtime.PlcState.Offline || !AllBrokersOffline || _session?.Dirty == true)
         {
-            Notify("Save your changes and stop the PLC before importing.", true);
+            Notify("Save your changes and disconnect the PLC and brokers before importing.", true);
             return;
         }
         var dialog = new OpenFileDialog { Title = "Import CommTest", Filter = "CommTest export|commtest.json" };

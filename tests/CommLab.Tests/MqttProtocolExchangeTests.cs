@@ -391,6 +391,27 @@ public sealed class MqttProtocolExchangeTests : IAsyncDisposable
     }
 
     [Theory]
+    [InlineData("A2", "B003")]
+    [InlineData("82", "9003")]
+    public async Task InvalidAcknowledgementAlwaysReachesThePendingCommand(string operation, string header)
+    {
+        for (int i = 0; i < 12; i++)
+        {
+            var stream = await Open();
+            var command = operation == "A2" ? _session.UnsubscribeAsync("a", Ct) :
+                _session.SubscribeAsync(new("a", 1), Ct);
+            var packet = await Packet(stream, Convert.ToByte(operation, 16), Ct);
+            byte[] invalid = [.. Convert.FromHexString(header), packet[0], packet[1], 0];
+            await stream.WriteAsync(invalid, Ct);
+            Assert.Equal(MqttCode.ProtocolError, (await command).Code);
+            await Wait(() => _session.Status.State != MqttState.Connected, Ct);
+            Assert.Equal(MqttState.Faulted, _session.Status.State);
+            Assert.Equal(MqttCode.ProtocolError, _session.Status.Last.Code);
+            await _session.DisposeAsync();
+        }
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task EmptySubackIsPermanentProtocolFailure(bool v5)

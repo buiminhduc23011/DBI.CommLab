@@ -165,6 +165,7 @@ public partial class MainWindow
         }
         if (_document.Profiles.Count == 0)
             ExplorerItems.Children.Add(Action("New PLC", "ExplorerNew", () => _actions["NewProfile"].Execute(null), "\uE710"));
+        RenderBrokerList();
     }
 
     private FrameworkElement Group(TabGroup group)
@@ -175,20 +176,17 @@ public partial class MainWindow
         var tools = new StackPanel { Orientation = Orientation.Horizontal };
         DockPanel.SetDock(tools, Dock.Right);
         _groupTools[group] = [];
-        if (TableOf(group.Selected) != null)
+        foreach (var key in new[] { "RenameTable", "DeleteTable", "BrokerSettings", "DeleteBroker" })
         {
-            foreach (var key in new[] { "RenameTable", "DeleteTable" })
+            var item = _actions[key];
+            var button = Action(item.Label, key + (group == Layout.Current ? "" : ":other"), () =>
             {
-                var item = _actions[key];
-                var button = Action(item.Label, key + (group == Layout.Current ? "" : ":other"), () =>
-                {
-                    SetActive(group);
-                    item.Execute(null);
-                }, item.Icon, true);
-                button.Padding = new Thickness(6, 0, 6, 0);
-                tools.Children.Add(button);
-                _groupTools[group].Add((button, key));
-            }
+                SetActive(group);
+                item.Execute(null);
+            }, item.Icon, true);
+            button.Padding = new Thickness(6, 0, 6, 0);
+            tools.Children.Add(button);
+            _groupTools[group].Add((button, key));
         }
         row.Children.Add(tools);
         var tabs = new StackPanel { Orientation = Orientation.Horizontal };
@@ -199,13 +197,15 @@ public partial class MainWindow
         foreach (var id in group.Tabs)
         {
             var tab = new StackPanel { Orientation = Orientation.Horizontal };
-            var name = TableOf(id)?.Name ?? id.Owner;
-            var activate = Action(name, "Tab:" + id.AutomationKey, () => OpenView(id), "\uE80A");
-            activate.ToolTip = $"{OwnerOf(id)?.Name} · {name}";
+            var broker = BrokerOf(id);
+            var name = TableOf(id)?.Name ?? broker?.Name ?? id.Owner;
+            var activate = Action(name, "Tab:" + id.AutomationKey, () => OpenView(id), broker == null ? "\uE80A" : "\uE968");
+            activate.ToolTip = broker?.Endpoint ?? $"{OwnerOf(id)?.Name} · {name}";
             activate.MaxWidth = 238;
             activate.Padding = new Thickness(8, 1, 4, 1);
             activate.ContextMenu = new();
-            foreach (var command in new[] { "Earlier", "Later", "Other", "SplitRight", "SplitBelow", "Merge", "RenameTable", "DeleteTable", "CloseTab" })
+            foreach (var command in new[] { "Earlier", "Later", "Other", "SplitRight", "SplitBelow", "Merge",
+                broker == null ? "RenameTable" : "BrokerSettings", broker == null ? "DeleteTable" : "DeleteBroker", "CloseTab" })
                 activate.ContextMenu.Items.Add(MenuFor(command));
             activate.ContextMenuOpening += (_, args) =>
             {
@@ -262,7 +262,13 @@ public partial class MainWindow
                 button.SetResourceReference(BackgroundProperty, id == Layout.Active ? "Tint" : "Rail");
         foreach (var (group, buttons) in _groupTools)
             foreach (var (button, key) in buttons)
+            {
+                var broker = BrokerOf(group.Selected);
+                bool brokerTool = key is "BrokerSettings" or "DeleteBroker";
+                button.Visibility = brokerTool == (broker != null) ? Visibility.Visible : Visibility.Collapsed;
+                button.IsEnabled = !brokerTool || broker != null && BrokerOffline(broker.Id);
                 button.Id(key + (group == Layout.Current ? "" : ":other"));
+            }
         foreach (var (id, tab) in _tabs)
         {
             var selected = Layout.Primary.Selected == id || Layout.Secondary.Selected == id;
@@ -279,16 +285,19 @@ public partial class MainWindow
     private FrameworkElement Welcome()
     {
         var panel = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-        panel.Children.Add(Text(_document!.Profiles.Count > 0 ? "Open a table from Explorer" : "Set up your workspace", "Ink", 22));
-        var hint = Text("Sessions stay offline until you connect.", "Muted");
+        bool empty = _document!.Profiles.Count == 0 && _document.Brokers.Count == 0;
+        panel.Children.Add(Text(empty ? "Set up your workspace" : "Open a view from Explorer", "Ink", 22));
+        var hint = Text(empty ? "Sessions stay offline until you connect." :
+            "Closing a tab leaves active sessions running. Check the status bar.", "Muted").Id("WelcomeHint");
         hint.Margin = new Thickness(0, 8, 0, 16);
         panel.Children.Add(hint);
         var actions = new StackPanel { Orientation = Orientation.Horizontal };
         actions.Children.Add(Action("New PLC", "WelcomeNew", () => _actions["NewProfile"].Execute(null), "\uE710"));
-        if (_document.Profiles.Count == 0)
+        actions.Children.Add(Action("New broker", "WelcomeNewBroker", () => _actions["NewBroker"].Execute(null), "\uE710"));
+        if (empty)
             actions.Children.Add(Action("Import CommTest…", "WelcomeImport", () => ImportClick(this, new()), "\uE8E5"));
         else
-            actions.Children.Add(Action("Open table", "WelcomeOpen", () =>
+            actions.Children.Add(Action("Show Explorer", "WelcomeOpen", () =>
             {
                 Layout.ShowExplorer = true;
                 FitPanels();
@@ -299,5 +308,6 @@ public partial class MainWindow
         return panel;
     }
 
-    private FrameworkElement CreateView(ViewId id) => new WatchView(this, id, OwnerOf(id)!, TableOf(id)!);
+    private FrameworkElement CreateView(ViewId id) => BrokerOf(id) is { } broker
+        ? BrokerView(broker) : new WatchView(this, id, OwnerOf(id)!, TableOf(id)!);
 }

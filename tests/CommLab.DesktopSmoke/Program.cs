@@ -16,9 +16,9 @@ if (args is ["--case", "workspace-keys"] or ["--case", "workspace-keys-child"])
     catch (Exception error) { Console.Error.WriteLine(error); return 1; }
 }
 
-if (args.Length != 2 || args[0] != "--case" || args[1] is not ("startup" or "workspace" or "plc" or "plc-density" or "plc-io" or "plc-long" or "plc-resize"))
+if (args.Length != 2 || args[0] != "--case" || args[1] is not ("startup" or "workspace" or "plc" or "plc-density" or "plc-io" or "plc-long" or "plc-resize" or "mqtt" or "mqtt-reconnect" or "cross-protocol" or "mqtt-burst" or "mqtt-burst-pilot"))
 {
-    Console.Error.WriteLine("Expected --case startup, workspace, plc, plc-density or plc-io");
+    Console.Error.WriteLine("Expected --case startup, workspace, plc, plc-density, plc-io, mqtt or cross-protocol");
     return 2;
 }
 
@@ -40,6 +40,10 @@ if (args[1] != "startup")
         if (args[1] == "plc-long") PlcSmoke.Density(executable, true);
         if (args[1] is "plc" or "plc-resize") PlcSmoke.Shrink(executable);
         if (args[1] is "plc" or "plc-io") await PlcSmoke.RoundTrip(executable);
+        if (args[1] == "mqtt") await MqttSmoke.Run(executable);
+        if (args[1] is "mqtt" or "mqtt-reconnect") await MqttSmoke.Reconnect(executable);
+        if (args[1] is "mqtt-burst" or "mqtt-burst-pilot") await MqttBurst.Run(executable, args[1] == "mqtt-burst-pilot");
+        if (args[1] == "cross-protocol") await MqttSmoke.CrossProtocol(executable);
         Console.WriteLine("PASS " + args[1]);
         return 0;
     }

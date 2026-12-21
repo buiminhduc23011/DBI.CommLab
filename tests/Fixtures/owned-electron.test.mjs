@@ -10,6 +10,7 @@ test('normal close, refusal and process tree timeout', async () => {
   try {
     await runChild(process.execPath, ['-e', 'process.exit(0)'], { cwd: root });
     await assert.rejects(runChild(process.execPath, ['-e', 'process.exit(2)'], { cwd: root }), /exit 2/);
+    await assert.rejects(runChild(process.execPath, ['-e', 'process.exit(124)'], { cwd: root }), /exit 124/);
     const hang = 'const fs = require("node:fs"); const child = require("node:child_process").spawn(' +
       'process.execPath, ["-e","setInterval(() => {}, 60000)"], { windowsHide: true }); ' +
       'fs.writeFileSync("child.pid", String(child.pid));setInterval(() => {}, 60000)';

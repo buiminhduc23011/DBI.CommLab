@@ -536,6 +536,65 @@ public sealed class MigrationTests : IDisposable
     }
 
     [Fact]
+    public void EveryModbusAreaAtBothWidthsMatchesParserAndRollback()
+    {
+        SeedLegacy(DatabaseFile);
+        foreach (var (low, high, area) in new[] { (1, 9999, "COIL"), (10001, 19999, "DI"),
+            (30001, 39999, "IR"), (40001, 49999, "HR") })
+        foreach (var n in new[] { low, high })
+        foreach (var width in new[] { "D5", "D6" })
+        {
+            var address = n.ToString(width);
+            var store = new WorkspaceStore(Path.Combine(Root, address));
+            var source = V2.Replace("\"Bool\"", n < 20000 ? "\"Bool\"" : "\"Int16\"");
+            Export(null, source.Replace("\"00001\"", $"\"{address}\",\"area\":\"{(area == "COIL" ? "HR" : "COIL")}\""));
+            Assert.Throws<JsonException>(() => store.Import(ExportFile));
+            Export(null, source.Replace("\"00001\"", $"\"{address}\",\"area\":\"{area}\""));
+            store.Import(ExportFile);
+            Assert.Equal(address, store.Load().Profiles[0].WatchTables[0].Registers[0].Address);
+            using var projection = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(store.RollbackCopy(_temp.FullName), "profiles-v2-compatible.json")));
+            var row = projection.RootElement[0].GetProperty("watchTables")[0].GetProperty("registers")[0];
+            Assert.Equal(area, row.GetProperty("area").GetString());
+            Assert.Equal(address, row.GetProperty("address").GetString());
+        }
+    }
+
+    [Theory]
+    [InlineData("000000")]
+    [InlineData("10000")]
+    [InlineData("020000")]
+    [InlineData("30000")]
+    [InlineData("040000")]
+    [InlineData("050000")]
+    [InlineData("100001")]
+    public void RejectsOutOfAreaAddresses(string target)
+    {
+        SeedLegacy(DatabaseFile);
+        Export(null, V2.Replace("00001", target));
+        Assert.Throws<JsonException>(() => new WorkspaceStore(Root).Import(ExportFile));
+    }
+
+    [Theory]
+    [InlineData("COIL", "00001")]
+    [InlineData("DI", "10001")]
+    [InlineData("IR", "30001")]
+    [InlineData("HR", "40001")]
+    public void V1RelativeConversionDependsOnStorageKeyNotShape(string area, string expected)
+    {
+        SeedLegacy(DatabaseFile);
+        var input = V1.Replace("\"area\":\"COIL\",\"address\":1", $"\"area\":\"{area}\",\"address\":\"00001\"");
+        var nested = input.Replace("\"registers\":", "\"watchTables\":[{\"name\":\"T\",\"registers\":").TrimEnd()[..^3] + "]}]}]";
+        foreach (var (name, raw) in new[] { ("flat", input), ("nested", nested) })
+        {
+            var store = new WorkspaceStore(Path.Combine(Root, name));
+            Export(raw, null);
+            store.Import(ExportFile);
+            Assert.Equal(expected, store.Load().Profiles[0].WatchTables[0].Registers[0].Address);
+            Assert.True(store.Import(ExportFile).AlreadyImported);
+        }
+    }
+
+    [Fact]
     public void LargeSourceVerifiesAllRowsInOrder()
     {
         SeedLegacy(DatabaseFile);

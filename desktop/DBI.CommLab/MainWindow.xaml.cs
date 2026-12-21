@@ -23,7 +23,7 @@ public partial class MainWindow : Window
     private WorkspaceDocument? _document;
     private bool _storageBusy;
     public string PlcState => _plc.State.ToString();
-    private bool _closed;
+    private bool _closed, _initializing = true, _closeRequested;
 
     public MainWindow()
     {
@@ -33,13 +33,17 @@ public partial class MainWindow : Window
         Loaded += async (_, _) =>
         {
             await ReloadWorkspaceAsync();
-            IsEnabled = true;
+            _initializing = false;
+            if (_closeRequested) Close();
+            else IsEnabled = true;
         };
         Closing += async (_, args) =>
         {
             if (_closed) return;
             args.Cancel = true;
-            if (!IsEnabled || _storageBusy) return;
+            if (_initializing) { _closeRequested = true; return; }
+            if ((!IsEnabled && !_closeRequested) || _storageBusy) return;
+            _closeRequested = false;
             IsEnabled = false;
             await System.Windows.Threading.Dispatcher.Yield();
             try { await _plc.DisposeAsync(); }

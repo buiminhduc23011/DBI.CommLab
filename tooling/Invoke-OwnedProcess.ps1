@@ -75,7 +75,7 @@ public static class OwnedProcess
         return info.Active;
     }
 
-    public static int Run(string file, string command, string cwd, uint limit)
+    public static string Run(string file, string command, string cwd, uint limit)
     {
         var job = CreateJobObject(IntPtr.Zero, null);
         Check(job != IntPtr.Zero);
@@ -99,7 +99,7 @@ public static class OwnedProcess
             Check(ResumeThread(pi.Thread) != uint.MaxValue);
             var result = WaitForSingleObject(pi.Process, limit);
             Check(result == 0 || result == 258);
-            uint code = 124;
+            uint code = 0;
             if (result == 0) Check(GetExitCodeProcess(pi.Process, out code));
             // Terminate only members of this job, even if the direct parent has already gone.
             if (Active(job) != 0)
@@ -107,7 +107,7 @@ public static class OwnedProcess
                 Check(TerminateJobObject(job, 1));
                 while (Active(job) != 0) Thread.Sleep(10);
             }
-            return (int)code;
+            return result == 258 ? "timeout" : "exit " + code;
         }
         finally
         {
@@ -119,4 +119,5 @@ public static class OwnedProcess
 }
 '@
 $code = [OwnedProcess]::Run($inputData.file, $inputData.command, $inputData.cwd, $inputData.milliseconds)
-exit $code
+Write-Output ("COMMLAB_RESULT " + $code)
+exit 0

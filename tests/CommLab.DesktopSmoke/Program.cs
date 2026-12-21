@@ -69,7 +69,7 @@ try
         throw new TimeoutException("Desktop window with expected title did not appear.");
     var window = AutomationElement.FromHandle(process.MainWindowHandle);
     var statusId = new PropertyCondition(AutomationElement.AutomationIdProperty, "PlcStatus");
-    while (window.FindFirst(TreeScope.Descendants, statusId)?.Current.Name != "Offline")
+    while (!window.Current.IsEnabled || window.FindFirst(TreeScope.Descendants, statusId)?.Current.Name != "Offline")
     {
         if (timeout.Elapsed >= openLimit) throw new InvalidOperationException("Expected offline PLC status at startup.");
         await Task.Delay(50);
@@ -81,7 +81,9 @@ try
         throw new InvalidOperationException("Desktop application did not close cleanly.");
     if (trap.Pending() || !before.SequenceEqual(File.ReadAllBytes(db)))
         throw new InvalidOperationException("Startup reconnected or changed the legacy database.");
-    Console.WriteLine($"PASS startup offline · open {launch} ms, close {timeout.ElapsedMilliseconds} ms");
+    var closed = timeout.ElapsedMilliseconds;
+    StartupClose.Run(executable, temporary, openLimit);
+    Console.WriteLine($"PASS startup offline · open {launch} ms, close {closed} ms");
     return 0;
 }
 catch (Exception error)

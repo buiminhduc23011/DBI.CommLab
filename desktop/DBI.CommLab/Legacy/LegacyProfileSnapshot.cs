@@ -183,6 +183,15 @@ public static class LegacyProfileSnapshot
         return result;
     }
 
+    internal static string? NumericArea(int number) => number switch
+    {
+        >= 1 and <= 9999 => "COIL",
+        >= 10001 and <= 19999 => "DI",
+        >= 30001 and <= 39999 => "IR",
+        >= 40001 and <= 49999 => "HR",
+        _ => null
+    };
+
     private static string Address(JsonElement row, string protocol, bool v2)
     {
         var text = Scalar(row, "address")?.Trim();
@@ -196,7 +205,8 @@ public static class LegacyProfileSnapshot
         }
         if (protocol == "Modbus TCP" && text.Length is 5 or 6 && (v2 || area is null))
         {
-            var actual = text[0] switch { '0' => "COIL", '1' => "DI", '3' => "IR", '4' => "HR", _ => null };
+            var actual = NumericArea(int.Parse(text, CultureInfo.InvariantCulture))
+                ?? throw new JsonException("Modbus address outside standard regions.");
             if (area != null && actual != area) throw new JsonException("Modbus area conflicts with v2 address.");
             return text;
         }
@@ -204,7 +214,7 @@ public static class LegacyProfileSnapshot
             throw new JsonException("Invalid address number.");
         if (protocol != "Modbus TCP")
             return protocol.StartsWith("Siemens", StringComparison.Ordinal) ? $"DB1.DBW{text}" : $"D{text}";
-        return area switch
+        var converted = area switch
         {
             "COIL" => number.ToString("D5", CultureInfo.InvariantCulture),
             "DI" => (number >= 10001 ? number : 10000 + number).ToString(CultureInfo.InvariantCulture),
@@ -212,6 +222,9 @@ public static class LegacyProfileSnapshot
             "HR" or null => (number >= 40001 ? number : 40000 + number).ToString(CultureInfo.InvariantCulture),
             _ => throw new JsonException("Unknown Modbus area.")
         };
+        if (!int.TryParse(converted, out var canonical) || NumericArea(canonical) != (area ?? "HR"))
+            throw new JsonException("Invalid legacy Modbus area or offset.");
+        return converted;
     }
 
     private static IEnumerable<JsonElement> Entries(JsonElement value, string name)

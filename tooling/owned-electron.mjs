@@ -15,13 +15,18 @@ export function runChild(file, args, { cwd, env = process.env, seconds = Number(
   const supervisor = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const child = spawn(supervisor, ['-NoProfile', '-NonInteractive', '-File',
     fileURLToPath(new URL('./Invoke-OwnedProcess.ps1', import.meta.url))],
-    { cwd, env: { ...env, COMMLAB_OWNED_PROCESS: job }, windowsHide: true, stdio: 'inherit' });
+    { cwd, env: { ...env, COMMLAB_OWNED_PROCESS: job }, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] });
+  let result = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', data => { result += data; });
   return new Promise((resolve, reject) => {
     child.on('error', reject);
     child.on('close', code => {
       console.log('Owned helper elapsed', Math.round(performance.now() - start), 'ms');
-      if (code === 124) reject(Error('Owned process timed out after ' + seconds + ' seconds.'));
-      else if (code !== 0) reject(Error('Owned process exit ' + code));
+      const status = /COMMLAB_RESULT (timeout|exit \d+)\s*$/.exec(result)?.[1];
+      if (code !== 0 || !status) reject(Error('Owned process supervisor failed.'));
+      else if (status === 'timeout') reject(Error('Owned process timed out after ' + seconds + ' seconds.'));
+      else if (status !== 'exit 0') reject(Error('Owned process ' + status));
       else resolve();
     });
   });

@@ -115,11 +115,11 @@ public sealed partial class WorkspaceStore
         if (receipt.ProfileCount != source.RootElement.GetArrayLength() || initial.Profiles.Count != receipt.ProfileCount ||
             receipt.ConnectionCount != VerifiedConnectionCount(restored))
             throw new InvalidDataException("Migration receipt counts do not match the verified sources.");
-        CheckPreservedFields(source.RootElement, initial);
+        CheckPreservedFields(source.RootElement, initial, package.V2 != null);
         return receipt;
     }
 
-    private static void CheckPreservedFields(JsonElement source, WorkspaceDocument initial)
+    private static void CheckPreservedFields(JsonElement source, WorkspaceDocument initial, bool v2)
     {
         // Check the actual source rows, independent of the decoder's synthesized defaults.
         int i = 0;
@@ -156,9 +156,22 @@ public sealed partial class WorkspaceStore
                     Compare(fields, "value", row.Value);
                     if (fields.TryGetProperty("rwMode", out var mode) && mode.GetString()?.ToUpperInvariant() != row.RwMode)
                         throw new InvalidDataException("Register write access changed.");
-                    if (Text(fields.GetProperty("address")).Trim() is { Length: 5 or 6 } address &&
-                        p.Protocol == "Modbus TCP" && (nested || !fields.TryGetProperty("area", out _)) && address != row.Address)
-                        throw new InvalidDataException("Modbus address changed.");
+                    var address = Text(fields.GetProperty("address")).Trim();
+                    if (p.Protocol != "Modbus TCP" || !int.TryParse(address, out var numeric)) continue;
+                    var area = fields.TryGetProperty("area", out var hint) ? hint.GetString()?.ToUpperInvariant() : null;
+                    if (v2 || area == null && address.Length is 5 or 6)
+                    {
+                        if (address != row.Address || area != null && area != LegacyProfileSnapshot.NumericArea(numeric))
+                            throw new InvalidDataException("Modbus address changed.");
+                    }
+                    else
+                    {
+                        var basis = area switch { "COIL" => 0, "DI" => 10000, "IR" => 30000, _ => 40000 };
+                        var target = numeric > basis ? numeric : basis + numeric;
+                        if (!int.TryParse(row.Address, out var actual) || target != actual ||
+                            LegacyProfileSnapshot.NumericArea(actual) != (area ?? "HR"))
+                            throw new InvalidDataException("Legacy area conversion mismatch.");
+                    }
                 }
             }
         }
@@ -214,17 +227,7 @@ public sealed partial class WorkspaceStore
             {
                 var address = (string)row!["address"]!;
                 if (!address.All(char.IsAsciiDigit) || !int.TryParse(address, out var n)) continue;
-                var area = address.Length == 6 ? address[0] switch
-                {
-                    '0' => "COIL", '1' => "DI", '3' => "IR", '4' => "HR", _ => null
-                } : n switch
-                {
-                    >= 1 and <= 9999 => "COIL",
-                    >= 10001 and <= 19999 => "DI",
-                    >= 30001 and <= 39999 => "IR",
-                    >= 40001 and <= 49999 => "HR",
-                    _ => null
-                };
+                var area = LegacyProfileSnapshot.NumericArea(n);
                 if (area is not null) row["area"] = area;
             }
         }

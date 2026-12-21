@@ -1,16 +1,21 @@
 using System.Windows;
 using System.Windows.Controls;
+using DBI.CommLab.Mqtt;
 using static DBI.CommLab.UI.Controls;
 
 namespace DBI.CommLab;
 
 public partial class MainWindow
 {
-    private readonly List<(string Kind, string Line)> _log = [];
+    private readonly OutputBuffer _log = new();
+    private readonly TextBlock _logLoss = Text("", "Muted", 12);
     private string _logKind = "Output";
 
     private void InitializeOutput()
     {
+        _logLoss.Id("LogLoss");
+        _logLoss.Margin = new Thickness(5, 0, 5, 0);
+        LogTools.Children.Add(_logLoss);
         foreach (string kind in new[] { "Output", "Traffic", "Errors" })
             LogKinds.Children.Add(Action(kind, "Log:" + kind, () => { _logKind = kind; RefreshLog(); }));
         LogTools.Children.Add(Action("Copy", "CopyLog", () =>
@@ -33,7 +38,12 @@ public partial class MainWindow
     private void Log(string kind, string message)
     {
         var text = $"{DateTime.Now:HH:mm:ss.fff}   {kind,-10}  {message.ReplaceLineEndings(" ")}";
-        _log.Add((kind, text));
+        long previous = _log.Dropped;
+        text = _log.Add(kind, text, (oldKind, oldLine) =>
+        {
+            if (VisibleInLog(oldKind, oldLine)) LogRows.Items.RemoveAt(0);
+        });
+        if (_log.Dropped != previous) _logLoss.Text = $"{_log.Dropped:N0} older lines removed";
         if (VisibleInLog(kind, text)) LogRows.Items.Add(text);
     }
 
@@ -47,7 +57,7 @@ public partial class MainWindow
         foreach (Button button in LogKinds.Children)
             button.SetResourceReference(BackgroundProperty, (string)button.Content == _logKind ? "Tint" : "Rail");
         LogRows.Items.Clear();
-        foreach (var (kind, text) in _log)
+        foreach (var (kind, text) in _log.Lines)
             if (VisibleInLog(kind, text)) LogRows.Items.Add(text);
     }
 }

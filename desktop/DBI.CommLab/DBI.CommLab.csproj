@@ -22,6 +22,8 @@
     <PackageReference Include="McpX" Version="0.6.0" />
     <PackageReference Include="Sharp7" Version="1.1.84" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
+    <PackageReference Include="MQTTnet" Version="5.1.0.1559" />
+    <InternalsVisibleTo Include="CommLab.Tests" />
   </ItemGroup>
 
 </Project>

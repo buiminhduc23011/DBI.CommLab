@@ -20,7 +20,6 @@
   "devDependencies": {
     "@eslint/js": "^9.35.0",
     "@types/node": "^24.6.2",
-    "plc-test-studio": "file:..",
     "@types/react": "^19.1.16",
     "@types/react-dom": "^19.1.9",
     "@vitejs/plugin-react": "^5.0.4",
@@ -28,8 +27,10 @@
     "eslint-plugin-react-hooks": "^5.2.0",
     "eslint-plugin-react-refresh": "^0.4.22",
     "globals": "^16.4.0",
+    "plc-test-studio": "file:..",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.44.1",
-    "vite": "^7.1.7"
+    "vite": "^7.1.7",
+    "vitest": "^5.1.2"
   }
 }

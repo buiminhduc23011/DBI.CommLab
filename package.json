@@ -5,7 +5,7 @@
   "main": "app-shell/dist/main.js",
   "repository": {
     "type": "git",
-    "url": "https://github.com/buiminhduc23011/DBI.CommTest"
+    "url": "https://github.com/buiminhduc23011/DBI.CommLab"
   },
   "scripts": {
     "dev": "node scripts/dev.mjs",
@@ -15,6 +15,7 @@
     "build:shell": "npm run build --prefix app-shell",
     "lint": "npm run lint --prefix frontend && dotnet build backend/backend.csproj -nologo",
     "smoke-run": "node scripts/smoke-run.mjs",
+    "test:ui": "npm --prefix frontend exec -- vitest run",
     "pack:win": "electron-builder --win --x64 --publish always"
   },
   "build": {
@@ -66,6 +67,7 @@
     ]
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "concurrently": "^9.2.1",
     "cross-env": "^10.1.0",
     "electron": "^37.10.3",

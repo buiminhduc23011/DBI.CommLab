@@ -28,7 +28,7 @@ public sealed partial class MqttSession
         var code = response.Items.Single().ResultCode;
         lock (_gate)
         {
-            if (!Current(link, ct)) return Stale;
+            if (!CanCommitFilter(link, ct)) return Stale;
             if ((int)code >= 128)
                 return new(MqttCode.SubscriptionDenied, "SUBACK · " + code);
             if ((int)code > requested)
@@ -58,7 +58,7 @@ public sealed partial class MqttSession
                 return new(MqttCode.SubscriptionDenied, "UNSUBACK · " + code);
             lock (_gate)
             {
-                if (!Current(link, ct)) return Stale;
+                if (!CanCommitFilter(link, ct)) return Stale;
                 _desired.Remove(filter);
                 _active.Remove(filter);
             }
@@ -100,6 +100,16 @@ public sealed partial class MqttSession
                 return new(MqttCode.NoSubscribers, "Broker acknowledged · no matching subscribers.");
             return new(MqttCode.Acknowledged, qos == 1 ? "PUBACK · broker acknowledged." : "PUBREC / PUBCOMP · broker acknowledged.");
         }, token);
+    }
+
+    // Called under _gate after receiving an ACK. If the deadline won, the broker may
+    // already have changed membership. Reject further commands on this connection.
+    private bool CanCommitFilter(Link link, CancellationToken token)
+    {
+        if (Current(link, token)) return true;
+        if (token.IsCancellationRequested && Current(link, CancellationToken.None))
+            link.Lost.TrySetResult(new(MqttCode.Timeout, "Filter confirmation expired. Closing the connection."));
+        return false;
     }
 
     private bool Current(Link link, CancellationToken token) =>

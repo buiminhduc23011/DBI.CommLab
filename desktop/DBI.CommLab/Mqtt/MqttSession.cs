@@ -281,6 +281,8 @@ public sealed partial class MqttSession : IAsyncDisposable
             {
                 ack = new(MqttCode.PacketTooLarge, $"Filter exceeds the new broker limit · {item.Filter}");
             }
+            if (ack.Code is not (MqttCode.Subscribed or MqttCode.SubscriptionDenied or MqttCode.PacketTooLarge))
+                return await link.Lost.Task.WaitAsync(token).ConfigureAwait(false);
             results.Add(new(link.Generation, item.Filter, ack));
             if (!ack.Success && status.Success) status = ack;
         }

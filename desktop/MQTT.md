@@ -46,6 +46,8 @@ Lượt đầy đủ 07:51 UTC ngày 21/12/2026, hai broker chạy đồng thờ
 
 Mốc 07:51 ghi lại kết quả lần đo đầu. Mỗi lần chạy tạo lại JSON với thời điểm UTC và số đo mới trên máy chạy. Đối chiếu trường `time` khi đọc p95 và working set. Các chỉ số thời gian và bộ nhớ có thể khác giữa các lần chạy.
 
+Khi SUBACK hoặc UNSUBACK đến sát hạn, ứng dụng chỉ đổi danh sách nếu vẫn có thể xác nhận kết quả trong phiên đó. Nếu hết hạn hoặc hủy đúng lúc chờ cập nhật, ứng dụng đóng kết nối để chúng không lệch nhau. Chế độ kết nối lại chỉ khôi phục danh sách đã xác nhận trước lệnh chưa rõ kết quả.
+
 ## Kiểm thử độc lập
 
 Test TLS cần Python 3.10+ với ssl. `tests/Fixtures/mqtt-tls.py` nhận đúng một kết nối TLS trên 127.0.0.1 và chuyển tiếp tới MQTTnet.Server cùng máy. Khóa máy chủ tạm được xóa sau khi OpenSSL đọc. CA chỉ đặt trong bộ kiểm tra nội bộ. Không cài khóa hoặc thêm CA vào Windows. Ứng dụng phân phối dùng hệ thống tin cậy Windows cùng kiểm tra thu hồi online. Test không dùng hạ tầng kiểm tra thu hồi bên ngoài.

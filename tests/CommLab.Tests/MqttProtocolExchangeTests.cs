@@ -86,6 +86,64 @@ public sealed class MqttProtocolExchangeTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task DeadlineBetweenRestoreAckAndCommitCannotRemoveConfirmedFilter()
+    {
+        var stream = await Open();
+        await Subscribe(stream, "a");
+        stream.Close();
+        var next = await Accept("2003000000");
+        var packet = await Packet(next, 0x82, Ct);
+        await Task.Run(() => HoldCommit(next, packet, false, null), Ct);
+        await Wait(() => _session.Status.State == MqttState.Connected || _session.Status.Attempts == 3, Ct);
+        Assert.NotEqual(MqttState.Connected, _session.Status.State);
+        var final = await Accept("2003000000");
+        await Subscribe(final, "a", auto: true);
+        await Wait(() => _session.Status.State == MqttState.Connected, Ct);
+        Assert.Equal("a", Assert.Single(_session.Active).Filter);
+        Assert.Equal(3, Assert.Single(_session.Restoration).Generation);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CancelBetweenFilterAckAndCommitRetiresTheConnection(bool remove)
+    {
+        var stream = await Open();
+        await Subscribe(stream, "a");
+        using var cancellation = new CancellationTokenSource();
+        var change = remove ? _session.UnsubscribeAsync("a", cancellation.Token) :
+            _session.SubscribeAsync(new("b", 2), cancellation.Token);
+        var packet = await Packet(stream, remove ? (byte)0xa2 : (byte)0x82, Ct);
+        await Task.Run(() => HoldCommit(stream, packet, remove, cancellation), Ct);
+        Assert.Equal(MqttCode.Stale, (await change).Code);
+        var probe = await _session.PublishAsync(1, "never", new byte[] { 0 }, 0, false, Ct);
+        Assert.False(probe.Success);
+        await Subscribe(await Accept("2003000000"), "a", auto: true);
+        await Wait(() => _session.Status.State == MqttState.Connected, Ct);
+        Assert.Equal("a", Assert.Single(_session.Active).Filter);
+        Assert.Equal(2, _session.Status.Attempts);
+    }
+
+    // Pause the membership commit without changing the production client. Receipt of the
+    // following PUBLISH header proves the single reader has dispatched the preceding ACK.
+    private void HoldCommit(NetworkStream stream, byte[] packet, bool remove, CancellationTokenSource? cancel)
+    {
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        object Field(string name) => typeof(MqttSession).GetField(name, flags)!.GetValue(_session)!;
+        lock (Field("_gate"))
+        {
+            var link = Field("_link");
+            var adapter = (BoundedMqttAdapter)link.GetType().GetField("Adapter")!.GetValue(link)!;
+            byte[] wire = [remove ? (byte)0xb0 : (byte)0x90, 4, packet[0], packet[1], 0, remove ? (byte)0 : (byte)1,
+                0x30, 5, 0, 1, 97, 0, 120];
+            stream.Write(wire);
+            Assert.True(SpinWait.SpinUntil(() => adapter.Budget.Snapshot.Count == 1, 2500), "ACK dispatch barrier");
+            if (cancel != null) cancel.Cancel();
+            else Thread.Sleep(MqttLimits.Timeout + TimeSpan.FromMilliseconds(100));
+        }
+    }
+
+    [Fact]
     public async Task InterruptedRestorationRetriesAllPreviouslyConfirmedFilters()
     {
         var stream = await Open();

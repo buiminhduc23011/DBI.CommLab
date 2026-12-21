@@ -52,7 +52,7 @@
             <DockPanel>
                 <Button Content="×" Style="{StaticResource Tool}" DockPanel.Dock="Right" AutomationProperties.Name="Dismiss"
                         Click="DismissClick"/>
-                <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="76">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="44">
                     <TextBlock x:Name="StorageInfo" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="StorageInfo"/>
                 </ScrollViewer>
             </DockPanel>

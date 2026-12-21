@@ -16,7 +16,7 @@ if (args is ["--case", "workspace-keys"] or ["--case", "workspace-keys-child"])
     catch (Exception error) { Console.Error.WriteLine(error); return 1; }
 }
 
-if (args.Length != 2 || args[0] != "--case" || args[1] is not ("startup" or "workspace" or "plc" or "plc-density" or "plc-io" or "plc-long"))
+if (args.Length != 2 || args[0] != "--case" || args[1] is not ("startup" or "workspace" or "plc" or "plc-density" or "plc-io" or "plc-long" or "plc-resize"))
 {
     Console.Error.WriteLine("Expected --case startup, workspace, plc, plc-density or plc-io");
     return 2;
@@ -38,6 +38,7 @@ if (args[1] != "startup")
         if (args[1] == "workspace") WorkspaceSmoke.Run(executable);
         if (args[1] is "plc" or "plc-density") PlcSmoke.Density(executable);
         if (args[1] == "plc-long") PlcSmoke.Density(executable, true);
+        if (args[1] is "plc" or "plc-resize") PlcSmoke.Shrink(executable);
         if (args[1] is "plc" or "plc-io") await PlcSmoke.RoundTrip(executable);
         Console.WriteLine("PASS " + args[1]);
         return 0;

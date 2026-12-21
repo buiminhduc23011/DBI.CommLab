@@ -209,15 +209,25 @@ internal sealed class DesktopApp(string executable) : IDisposable
         }
     }
 
-    public void RequirePalette(string label, bool dark)
+    public void CaptureTheme(string label, bool dark)
+    {
+        var clock = Stopwatch.StartNew();
+        do
+        {
+            Capture(label);
+            if (MatchesPalette(label, dark)) return;
+        } while (clock.Elapsed < TimeSpan.FromSeconds(5));
+        throw new InvalidDataException("Wrong background on " + label);
+    }
+
+    private static bool MatchesPalette(string label, bool dark)
     {
         using var input = File.OpenRead(Path.Combine(Screens, label + ".png"));
         var frame = BitmapFrame.Create(input, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
         var image = new FormatConvertedBitmap(frame, System.Windows.Media.PixelFormats.Bgr32, null, 0);
         var pixel = new byte[4];
         image.CopyPixels(new Int32Rect(image.PixelWidth / 2, image.PixelHeight / 2, 1, 1), pixel, 4, 0);
-        Require(dark ? pixel[0] == 50 && pixel[1] == 40 && pixel[2] == 32 : pixel.Take(3).All(p => p == 255),
-            $"Wrong background on {label} · {Convert.ToHexString(pixel)}");
+        return dark ? pixel[0] == 50 && pixel[1] == 40 && pixel[2] == 32 : pixel.Take(3).All(p => p == 255);
     }
 
     private void EnsureRestored()

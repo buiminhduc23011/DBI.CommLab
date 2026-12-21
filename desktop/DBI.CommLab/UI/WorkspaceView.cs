@@ -18,6 +18,8 @@ public partial class MainWindow
     private readonly Dictionary<ViewId, Button> _tabs = [];
     private (ViewId? Active, ViewId? Left, ViewId? Right)? _highlight;
     private bool Compact => ActualWidth < 1140;
+    // A tab strip, header, one data row, horizontal scrollbar and Add must all fit.
+    private const double MinimumPaneHeight = 180;
 
     private void Render()
     {
@@ -62,9 +64,9 @@ public partial class MainWindow
             }
             else
             {
-                Panes.RowDefinitions.Add(new() { Height = new(Layout.Fraction, GridUnitType.Star), MinHeight = 120 });
+                Panes.RowDefinitions.Add(new() { Height = new(Layout.Fraction, GridUnitType.Star), MinHeight = MinimumPaneHeight });
                 Panes.RowDefinitions.Add(new() { Height = new(4) });
-                Panes.RowDefinitions.Add(new() { Height = new(1 - Layout.Fraction, GridUnitType.Star), MinHeight = 120 });
+                Panes.RowDefinitions.Add(new() { Height = new(1 - Layout.Fraction, GridUnitType.Star), MinHeight = MinimumPaneHeight });
                 Grid.SetRow(divider, 1);
                 Grid.SetRow(secondary, 2);
             }
@@ -88,6 +90,8 @@ public partial class MainWindow
     {
         double availableWidth = Viewport.ActualWidth > 0 ? Viewport.ActualWidth : Width;
         double availableHeight = Viewport.ActualHeight > 0 ? Viewport.ActualHeight : Height;
+        Body.RowDefinitions[0].MinHeight = Layout.IsSplit && Layout.Division == Division.Below ?
+            MinimumPaneHeight * 2 + 4 : 250;
         double maxWidth = Math.Max(154, availableWidth - Shell.ColumnDefinitions[2].MinWidth - 4);
         double maxHeight = Math.Max(78, availableHeight - Body.RowDefinitions[0].MinHeight - 4);
         ExplorerWidth.MaxWidth = maxWidth;

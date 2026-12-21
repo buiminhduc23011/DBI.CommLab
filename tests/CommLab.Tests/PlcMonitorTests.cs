@@ -131,6 +131,77 @@ public sealed class PlcMonitorTests
     }
 
     [Fact]
+    public async Task FailedWriteAfterRemovingAnotherTableStillDisarmsSession()
+    {
+        var pause = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var peer = new ModbusSimulator { PauseWrites = pause.Task, DropWriteReply = true };
+        await using var monitor = new PlcMonitor();
+        var profile = Station(peer);
+        var row = profile.WatchTables[1].Registers[0];
+        await monitor.StartAsync(profile);
+        var writing = monitor.ConfirmAsync(monitor.Prepare(profile, row, "1900"));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (peer.Writes.IsEmpty) await Task.Delay(5, deadline.Token);
+        profile.WatchTables.RemoveAt(0);
+        monitor.Edited(profile);
+        pause.SetResult();
+        Assert.Equal(WriteOutcome.Unknown, await writing);
+        Assert.Equal(PlcState.Offline, monitor.State);
+        Assert.False(monitor.CanWrite(profile, row));
+        Assert.Equal("N/A", row.Quality);
+        Assert.Equal("1450", row.Value);
+        Assert.Single(peer.Writes);
+    }
+
+    [Fact]
+    public async Task LostReadbackAfterEditingAnotherTableStillDisarmsSession()
+    {
+        await using var peer = new ModbusSimulator();
+        await using var monitor = new PlcMonitor();
+        var profile = Station(peer);
+        var row = profile.WatchTables[1].Registers[0];
+        await monitor.StartAsync(profile);
+        var pause = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        peer.PauseReads = pause.Task;
+        peer.DropReadReply = true;
+        var previous = peer.Reads;
+        var writing = monitor.ConfirmAsync(monitor.Prepare(profile, row, "1100"));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (peer.Reads == previous) await Task.Delay(5, deadline.Token);
+        profile.WatchTables.RemoveAt(0);
+        monitor.Edited(profile);
+        pause.SetResult();
+        Assert.Equal(WriteOutcome.Acknowledged, await writing);
+        Assert.Equal(PlcState.Offline, monitor.State);
+        Assert.False(monitor.CanWrite(profile, row));
+        Assert.Equal("N/A", row.Quality);
+        Assert.Equal("1450", row.Value);
+        Assert.Single(peer.Writes);
+    }
+
+    [Fact]
+    public async Task EffectiveFloatShownAndUnderflowNeverWrites()
+    {
+        await using var peer = new ModbusSimulator();
+        await using var monitor = new PlcMonitor();
+        var profile = Station(peer);
+        var row = profile.WatchTables[1].Registers[0];
+        row.DataType = "Float";
+        await monitor.StartAsync(profile);
+        foreach (var invalid in new[] { "1e-50", "-0.001e-245", "-1e-46", "1e-99999999" })
+            Assert.Throws<ArgumentException>(() => monitor.Prepare(profile, row, invalid));
+        Assert.Empty(peer.Writes);
+        var rounded = monitor.Prepare(profile, row, "16777217");
+        Assert.Contains("16777216", rounded.Summary);
+        var change = monitor.Prepare(profile, row, "1e-45");
+        Assert.Equal(WriteOutcome.ReadBack, await monitor.ConfirmAsync(change));
+        Assert.Equal(1, peer.Words[1]);
+        Assert.Equal(WriteOutcome.ReadBack, await monitor.ConfirmAsync(monitor.Prepare(profile, row, "0.000E-99")));
+        Assert.Equal(0, peer.Words[1]);
+        Assert.Equal(2, peer.Writes.Count);
+    }
+
+    [Fact]
     public async Task LostTransportCannotRemainWritableWhenTagsAreEditedDuringRead()
     {
         await using var peer = new ModbusSimulator();

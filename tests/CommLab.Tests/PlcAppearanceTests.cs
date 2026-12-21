@@ -14,6 +14,12 @@ public sealed class PlcAppearanceTests
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
         var number = theme.Root!.Elements().Single(element => element.Attribute(x + "Key")?.Value == "Numeric");
         Assert.Equal("Consolas", number.Value);
+        var style = theme.Root.Elements().Single(element => element.Attribute(x + "Key")?.Value == "NumberCell");
+        string? Setter(string property) => style.Elements().Single(s => s.Attribute("Property")?.Value == property)
+            .Attribute("Value")?.Value;
+        Assert.Equal("{StaticResource Numeric}", Setter("FontFamily"));
+        Assert.Equal("Normal", Setter("FontStyle"));
+        Assert.Equal("Normal", Setter("FontWeight"));
         Assert.DoesNotContain(theme.Descendants(), node => node.Attribute("Value")?.Value is "Italic" or "Oblique");
     }
 

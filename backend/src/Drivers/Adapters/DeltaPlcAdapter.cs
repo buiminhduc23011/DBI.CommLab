@@ -48,6 +48,11 @@ public sealed class DeltaPlcAdapter(PlcAddressParser parser) : IPlcAdapter
             "Delta DVP" => DeltaConnectionType.TcpDVP,
             _ => throw new ArgumentException("Unsupported Delta model.")
         };
+        // Only the contiguous DVP base regions are unambiguous for an unspecified CPU.
+        // The library would map M1536 to 0x0E00, also the address of CS0.
+        if (model == DeltaConnectionType.TcpDVP &&
+            (area == "M" && index >= 1536 || area == "D" && index >= 4096))
+            throw new ArgumentException("Unsupported extended DVP region. Use M0–1535 or D0–4095.");
         return DeltaAddressMap.GetAddress(area, index, model);
     }
 

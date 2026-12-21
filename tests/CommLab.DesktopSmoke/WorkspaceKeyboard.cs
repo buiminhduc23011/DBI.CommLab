@@ -132,6 +132,21 @@ internal static class WorkspaceKeyboard
         var sensors = ViewId.Watch("plc","sensors");
         var buttons = Member<Dictionary<ViewId,Button>>(window, "_tabs");
         var original = buttons[drive];
+        var view = Member<Dictionary<ViewId, FrameworkElement>>(window, "_views")[drive];
+        var grid = Member<DataGrid>(view, "_grid");
+        foreach (var theme in new[] { false, true })
+        {
+            if (theme) ((ICommand)commands["Theme"]!).Execute(null);
+            window.UpdateLayout();
+            foreach (int column in new[] { 1, 3, 6 })
+            {
+                var text = grid.Columns[column].GetCellContent(grid.Items[0]) as TextBlock;
+                Require(text != null && text.FontFamily.Source == "Consolas" && text.FontStyle == FontStyles.Normal &&
+                    text.FontWeight == FontWeights.Normal, $"Numeric column {column} lost upright font in theme {theme}");
+            }
+        }
+        ((ICommand)commands["Theme"]!).Execute(null);
+        window.UpdateLayout();
         var idle = buttons.Values.Last();
         var untouched = idle.ReadLocalValue(Control.ForegroundProperty);
         var explorer = (StackPanel)window.FindName("ExplorerItems");

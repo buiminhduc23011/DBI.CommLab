@@ -72,15 +72,14 @@ internal static class PlcSmoke
                     var requested = theme == "dark";
                     if (requested != dark) { app.Invoke("Theme"); dark = requested; }
                     string label = $"plc-{theme}-{width}-{dpi}";
-                    app.Capture(label);
-                    app.RequirePalette(label, requested);
+                    app.CaptureTheme(label, requested);
                     CheckRows(app, "drive", 2, false);
                 }
             }
             if (dark)
             {
                 app.Invoke("Theme");
-                app.Wait(() => app.Find("Theme").Current.IsEnabled, "Theme control unavailable");
+                app.CaptureTheme($"plc-light-1280-{dpi}", false);
             }
         }
         if (longOnly)
@@ -133,7 +132,13 @@ internal static class PlcSmoke
             app.Invoke("Cancel");
             app.Wait(() => app.Window.Current.IsEnabled, "Add dialog did not close");
             Thread.Sleep(150);
-            if (app.FocusInsideWindow()) break;
+            if (app.FocusInsideWindow())
+            {
+                var inside = AutomationElement.FocusedElement;
+                Console.WriteLine("After Insert · " + (inside?.Current.ProcessId == app.Process.Id ? inside.Current.AutomationId : "other window"));
+                if (app.Find("Add:plc:long").Current.HasKeyboardFocus) break;
+                if (app.FocusInsideWindow()) break;
+            }
             Console.WriteLine("Window lost activation during Insert. Repeat the keyboard gesture on our own window.");
         }
         app.Wait(() => app.Find("Add:plc:long").Current.HasKeyboardFocus, "Insert lost focus");
@@ -155,6 +160,47 @@ internal static class PlcSmoke
         }
         app.Invoke("Save");
         app.Wait(() => app.Window.Current.IsEnabled && string.IsNullOrEmpty(app.TextOf("SaveState")), "Boundary rows not saved");
+    }
+
+    public static void Shrink(string executable)
+    {
+        using var app = new DesktopApp(executable);
+        var station = Station();
+        foreach (var table in station.WatchTables)
+            table.Registers.AddRange(Enumerable.Range(1, 101).Select(n => new Register
+                { Id = "m" + n, TagName = "Mixer_" + n, Address = (40100 + n).ToString() }));
+        new WorkspaceStore(app.Root).Save(new() { Profiles = [station] });
+        app.Open();
+        app.Invoke("Open:plc:sensors");
+        app.Invoke("Tab:plc:drive");
+        app.Invoke("Output");
+        void Verify(string id)
+        {
+            app.Wait(() =>
+            {
+                var view = app.Bounds("View:plc:" + id);
+                var grid = app.Bounds("Grid:plc:" + id);
+                var add = app.Bounds("Add:plc:" + id);
+                return add.Bottom <= view.Bottom + 1 && grid.Bottom <= add.Top + 1 && add.Height * 96 / app.Dpi >= 25 &&
+                    grid.Height * 96 / app.Dpi >= 56;
+            }, $"Grid clipped after shrinking {id}", 3);
+            var scroll = (ScrollPattern)app.Find("Grid:plc:" + id).GetCurrentPattern(ScrollPattern.Pattern);
+            scroll.SetScrollPercent(ScrollPattern.NoScroll, 100);
+            app.Wait(() => Cell(app, 102, 0, id).Current.BoundingRectangle.Bottom <= app.Bounds("Add:plc:" + id).Top + 1 &&
+                !Cell(app, 102, 0, id).Current.IsOffscreen, "Cannot reach bottom after shrinking");
+        }
+        app.Resize(1280, 800);
+        Verify("drive");
+        app.Resize(1024, 640);
+        Verify("drive");
+        app.Invoke("Output");
+        Verify("drive");
+        app.Invoke("SplitBelow");
+        Verify("drive");
+        Verify("sensors");
+        app.Capture("plc-split-short");
+        app.NoSockets();
+        app.Close();
     }
 
     public static async Task RoundTrip(string executable)

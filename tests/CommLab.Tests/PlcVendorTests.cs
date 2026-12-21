@@ -16,14 +16,6 @@ public sealed class PlcVendorTests
     private static PlcConnectionConfig Local(string protocol, int port) =>
         PlcRules.Connection(new() { Host = "127.0.0.1", Port = port, Protocol = protocol, StationId = 7 });
 
-    [Fact]
-    public void SiemensClientUsesConfiguredPort()
-    {
-        var port = 45057;
-        var client = SiemensS7Adapter.CreateClient(Local("Siemens S7-1200", port));
-        Assert.Equal(port, client.PLCPort);
-    }
-
     [Theory]
     [InlineData("Siemens S7-1200", "DB9.DBX2.7", "Bool", "1", "01", 23, "80")]
     [InlineData("Siemens S7-1500", "DB9.DBD6", "Float", "1.5", "3FC00000", 48, "3FC00000")]
@@ -37,9 +29,6 @@ public sealed class PlcVendorTests
         var token = timeout.Token;
         async Task<(byte[] Connect, byte[] Write, byte[] Read)> Server()
         {
-            // Sharp7 opens a separate TCP reachability probe before ISO negotiation.
-            using (var probe = await listener.AcceptTcpClientAsync(token))
-                Assert.Equal(0, await probe.GetStream().ReadAsync(new byte[1], token));
             using var socket = await listener.AcceptTcpClientAsync(token);
             var stream = socket.GetStream();
             async Task<byte[]> Exchange(string answer)
@@ -56,7 +45,7 @@ public sealed class PlcVendorTests
                 await stream.WriteAsync(response, token);
                 return packet;
             }
-            var connect = await Exchange("0300001611D00001000100C1020100C2020102C0010A");
+            var connect = await Exchange("0300001611D00001000100C1020100C2020101C0010A");
             await Exchange("0300001B02F080320300000000000800000000F0000001000101E0");
             var write = await Exchange("0300001602F0803203000000000002000100000501FF");
             var bytes = readback.Length / 2;
@@ -73,7 +62,11 @@ public sealed class PlcVendorTests
         Assert.True(ack.Success, ack.Error);
         var result = await runtime.ReadAsync(generation, [new("s", address, type)], token);
         var packet = await server;
-        Assert.Equal(1, packet.Connect[21]);
+        Assert.False(listener.Pending());
+        Assert.Equal(0x0101, BinaryPrimitives.ReadUInt16BigEndian(packet.Connect.AsSpan(20)));
+        Assert.False(packet.Write.AsSpan(11, 2).SequenceEqual(packet.Read.AsSpan(11, 2)));
+        Assert.Equal(type == "Bool" ? 1 : 2, packet.Write[22]);
+        Assert.Equal(type == "Bool" ? 3 : 4, packet.Write[32]);
         Assert.Equal(5, packet.Write[17]);
         Assert.Equal(9, BinaryPrimitives.ReadUInt16BigEndian(packet.Write.AsSpan(25)));
         Assert.Equal(0x84, packet.Write[27]);

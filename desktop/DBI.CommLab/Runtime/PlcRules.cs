@@ -37,6 +37,8 @@ public static partial class PlcRules
         if (profile.PollIntervalMs < 200) return "Poll interval must be at least 200 ms.";
         if (profile.StationId is < 0 or > 255) return "Station ID must be 0 to 255.";
         if (profile.Rack is < 0 or > 15 || profile.Slot is < 0 or > 31) return "Rack must be 0 to 15 and slot 0 to 31.";
+        if (profile.Protocol.StartsWith("Siemens", StringComparison.Ordinal) && profile.Rack > 7)
+            return "Siemens rack must be 0 to 7. The remote TSAP has three rack bits.";
         if (profile.NetworkNo is < 0 or > 255 || profile.StationNo is < 0 or > 255)
             return "Network and station numbers must be 0 to 255.";
         return null;
@@ -135,12 +137,15 @@ public static partial class PlcRules
             parsed.DeviceCode.EndsWith('W') && parsed.ByteLength != 2))
             throw new ArgumentException("Choose a matching Siemens selector and data type.");
         if (parsed.ProtocolFamily == "delta") DeltaPlcAdapter.Offset(config.Protocol, parsed.DeviceCode, (int)end);
+        if (parsed.ProtocolFamily == "mitsubishi" && !MitsubishiMcpXAdapter.Supports(parsed.DeviceCode, parsed.IsBit))
+            throw new ArgumentException("Unsupported Mitsubishi device or access width.");
         return parsed;
     }
 
     public static bool Writable(string protocol, string address, string type)
     {
-        if (AddressError(protocol, address, type) != null) return false;
+        try { Resolve(Connection(new() { Protocol = protocol }), address, type); }
+        catch (ArgumentException) { return false; }
         var text = address.Trim().ToUpperInvariant();
         if (protocol == "Modbus TCP")
         {
@@ -164,7 +169,7 @@ public static partial class PlcRules
             "UInt16" => ushort.TryParse(s, integer, Invariant, out _),
             "Int32" => int.TryParse(s, integer, Invariant, out _),
             "UInt32" => uint.TryParse(s, integer, Invariant, out _),
-            "Float" => float.TryParse(s, NumberStyles.Float, Invariant, out var f) && float.IsFinite(f),
+            "Float" => FluentModbusAdapter.TrySingle(s, out _),
             _ => false
         };
         return valid ? null : $"Enter a valid {type} value using a dot for decimals.";

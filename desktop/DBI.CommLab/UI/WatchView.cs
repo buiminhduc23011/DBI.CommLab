@@ -23,6 +23,7 @@ public partial class MainWindow
         private readonly Button _add, _write, _edit;
         private readonly TextBlock _state, _count;
         private readonly Grid _area;
+        private readonly WorkspaceViewport _viewport;
         private bool? _showSecondary;
         private bool _editingCell;
         private Register? Row => _grid.SelectedItem as Register;
@@ -55,7 +56,9 @@ public partial class MainWindow
             _area = new Grid { ClipToBounds = true };
             _area.RowDefinitions.Add(new() { Height = GridLength.Auto });
             _area.RowDefinitions.Add(new() { Height = GridLength.Auto });
-            panel.Children.Add(_area);
+            // Ignore the previous table's desired height during the next parent measure.
+            _viewport = new WorkspaceViewport { Child = _area };
+            panel.Children.Add(_viewport);
             _grid = new DataGrid
             {
                 AutoGenerateColumns = false, ItemsSource = table.Registers, HeadersVisibility = DataGridHeadersVisibility.Column,
@@ -141,7 +144,7 @@ public partial class MainWindow
             _count = Text("", "Muted", 12);
             _count.HorizontalAlignment = HorizontalAlignment.Right;
             bottom.Children.Add(_count);
-            _area.SizeChanged += (_, _) => SizeTable();
+            _viewport.SizeChanged += (_, _) => SizeTable();
             _grid.AddHandler(System.Windows.Controls.Primitives.Thumb.DragCompletedEvent,
                 new System.Windows.Controls.Primitives.DragCompletedEventHandler((_, _) => SizeTable()), true);
             Loaded += (_, _) => { SizeTable(); Refresh(); };
@@ -156,8 +159,8 @@ public partial class MainWindow
 
         private void SizeTable()
         {
-            if (_area.ActualHeight <= 0) return;
-            var width = _area.ActualWidth;
+            if (_viewport.ActualHeight <= 0) return;
+            var width = _viewport.ActualWidth;
             _grid.Columns[6].Visibility = (_showSecondary ?? width >= 662) ? Visibility.Visible : Visibility.Collapsed;
             _grid.Columns[5].Visibility = (_showSecondary ?? width >= 560) ? Visibility.Visible : Visibility.Collapsed;
             _grid.Columns[2].Visibility = (_showSecondary ?? width >= 486) ? Visibility.Visible : Visibility.Collapsed;
@@ -170,7 +173,7 @@ public partial class MainWindow
             bool wide = required + SystemParameters.VerticalScrollBarWidth >= width;
             _grid.HorizontalScrollBarVisibility = wide ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
             if (wide) needed += SystemParameters.HorizontalScrollBarHeight;
-            _grid.Height = Math.Min(needed, Math.Max(0, _area.ActualHeight - 32));
+            _grid.Height = Math.Min(needed, Math.Max(0, _viewport.ActualHeight - 32));
         }
 
         public void Refresh()
@@ -275,6 +278,12 @@ public partial class MainWindow
             {
                 FocusManager.SetFocusedElement(_shell, _add);
                 _add.Focus();
+                // The grid can restore its current cell at input priority after a modal closes.
+                Dispatcher.InvokeAsync(() =>
+                {
+                    if (IsLoaded && _shell.IsActive && (_grid.IsKeyboardFocusWithin || _add.IsKeyboardFocusWithin))
+                        _add.Focus();
+                }, System.Windows.Threading.DispatcherPriority.ContextIdle);
             }
         }
 

@@ -8,7 +8,22 @@ namespace CommLab.Tests;
 public sealed class PlcReadPlanTests
 {
     [Fact]
-    public void ParserAndPlanKeepOnlyCurrentPollSet()
+    public void ParserForgetsPreviousAddressWhenInputChanges()
+    {
+        var config = PlcRules.Connection(new());
+        var parser = new PlcAddressParser();
+        var tag = new ReadItemRequest("first", "40001", "Int16");
+        var initial = parser.Parse(config, tag);
+        Assert.Same(initial, parser.Parse(config, tag));
+        Assert.True(parser.TryGetCached("modbus tcp|40001|int16", out _));
+        parser.Parse(config, new("second", "40002", "Int16"));
+        Assert.True(parser.TryGetCached("modbus tcp|40002|int16", out _));
+        Assert.False(parser.TryGetCached("modbus tcp|40001|int16", out _));
+        Assert.NotSame(initial, parser.Parse(config, tag));
+    }
+
+    [Fact]
+    public void PlannerKeepsOnlyCurrentPollSet()
     {
         var config = PlcRules.Connection(new());
         var parser = new PlcAddressParser();

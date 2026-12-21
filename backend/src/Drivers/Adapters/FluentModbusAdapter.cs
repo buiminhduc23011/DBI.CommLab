@@ -202,6 +202,20 @@ public sealed class FluentModbusAdapter : IPlcAdapter
         };
     }
 
+    internal static bool TrySingle(string value, out float number)
+    {
+        if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out number) ||
+            !float.IsFinite(number)) return false;
+        if (number != 0) return true;
+        // A non-zero significand may round to zero without a parse failure.
+        foreach (var ch in value)
+        {
+            if (ch is 'e' or 'E') break;
+            if (ch is >= '1' and <= '9') return false;
+        }
+        return true;
+    }
+
     internal static ushort[] EncodeWords(PlcValueDataType type, IReadOnlyList<string> values)
     {
         var width = PlcDataTypeParser.GetWordCount(type);
@@ -216,7 +230,7 @@ public sealed class FluentModbusAdapter : IPlcAdapter
                 PlcValueDataType.UInt16 => ushort.Parse(value, culture),
                 PlcValueDataType.Int32 => unchecked((uint)int.Parse(value, culture)),
                 PlcValueDataType.UInt32 => uint.Parse(value, culture),
-                PlcValueDataType.Float when float.TryParse(value, NumberStyles.Float, culture, out var f) && float.IsFinite(f)
+                PlcValueDataType.Float when TrySingle(value, out var f)
                     => BitConverter.SingleToUInt32Bits(f),
                 _ => throw new PlcDriverException($"Invalid {type} register value.")
             };

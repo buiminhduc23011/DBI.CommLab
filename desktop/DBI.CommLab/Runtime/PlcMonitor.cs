@@ -225,7 +225,10 @@ public sealed class PlcMonitor : IAsyncDisposable
         _pending = null;
         if (!CanWrite(profile, row)) throw new InvalidOperationException("Target unavailable or read only.");
         if (PlcRules.ValueError(row.DataType, input) is { } error) throw new ArgumentException(error);
-        return _pending = new(_runtime.Generation!.Value, _revision, profile, row, input.Trim());
+        var effective = row.DataType == "Float"
+            ? float.Parse(input, NumberStyles.Float, CultureInfo.InvariantCulture).ToString("R", CultureInfo.InvariantCulture)
+            : input.Trim();
+        return _pending = new(_runtime.Generation!.Value, _revision, profile, row, effective);
     }
 
     public void Cancel(PendingWrite change)
@@ -245,12 +248,13 @@ public sealed class PlcMonitor : IAsyncDisposable
         _writing = true;
         Updated?.Invoke();
         var outcome = WriteOutcome.Unknown;
+        bool SameSession() => _runtime.Generation == change.Generation && State == PlcState.Connected;
         try
         {
             await _reading;
             if (!Current(change)) return WriteOutcome.Blocked;
             var ack = await _runtime.WriteAsync(change.Generation, change.Request);
-            if (!Current(change)) return WriteOutcome.Unknown;
+            if (!SameSession()) return WriteOutcome.Unknown;
             if (!ack.Success)
             {
                 LastError = "PLC write not confirmed. Stopped without retry.";
@@ -259,8 +263,17 @@ public sealed class PlcMonitor : IAsyncDisposable
                 return WriteOutcome.Unknown;
             }
             outcome = WriteOutcome.Acknowledged;
+            if (!Current(change)) return outcome;
             var request = new ReadItemRequest("readback", change.Request.Address, change.Request.DataType);
             var response = await _runtime.ReadAsync(change.Generation, [request]);
+            if (!SameSession()) return outcome;
+            if (response.Stats.TransportFailed)
+            {
+                LastError = "Lost connection during readback.";
+                Errors++;
+                await StopAsync();
+                return outcome;
+            }
             if (!Current(change)) return outcome;
             if (response.Items is [{ Quality: "Good" } item])
             {
@@ -270,14 +283,12 @@ public sealed class PlcMonitor : IAsyncDisposable
             change.Row.Quality = "Bad";
             LastError = "Readback failed.";
             Errors++;
-            if (response.Stats.TransportFailed) await StopAsync();
             return outcome;
         }
         catch (Exception ex)
         {
-            if (Current(change))
+            if (SameSession())
             {
-                change.Row.Quality = "Bad";
                 LastError = ex.Message;
                 Errors++;
                 await StopAsync();

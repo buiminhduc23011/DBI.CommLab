@@ -28,14 +28,17 @@ public sealed partial class MqttSession
         var code = response.Items.Single().ResultCode;
         lock (_gate)
         {
-            if (!CanCommitFilter(link, ct)) return Stale;
-            if ((int)code >= 128)
-                return new(MqttCode.SubscriptionDenied, "SUBACK · " + code);
-            if ((int)code > requested)
+            // A decoded excessive grant is a protocol error even when the command
+            // deadline expires before we acquire the lock. Manual stop still wins.
+            if ((int)code < 128 && (int)code > requested)
             {
+                if (!Current(link, CancellationToken.None)) return Stale;
                 link.Lost.TrySetResult(InvalidPacket);
                 return InvalidPacket;
             }
+            if (!CanCommitFilter(link, ct)) return Stale;
+            if ((int)code >= 128)
+                return new(MqttCode.SubscriptionDenied, "SUBACK · " + code);
             if (!restoring)
             {
                 _desired[filter] = subscription;

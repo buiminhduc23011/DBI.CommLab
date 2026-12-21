@@ -46,7 +46,7 @@ Lượt đầy đủ 07:51 UTC ngày 21/12/2026, hai broker chạy đồng thờ
 
 Mốc 07:51 ghi lại kết quả lần đo đầu. Mỗi lần chạy tạo lại JSON với thời điểm UTC và số đo mới trên máy chạy. Đối chiếu trường `time` khi đọc p95 và working set. Các chỉ số thời gian và bộ nhớ có thể khác giữa các lần chạy.
 
-Khi SUBACK hoặc UNSUBACK đến sát hạn, ứng dụng chỉ đổi danh sách nếu vẫn có thể xác nhận kết quả trong phiên đó. Nếu hết hạn hoặc hủy đúng lúc chờ cập nhật, ứng dụng đóng kết nối để chúng không lệch nhau. Chế độ kết nối lại chỉ khôi phục danh sách đã xác nhận trước lệnh chưa rõ kết quả.
+Khi SUBACK hoặc UNSUBACK đến sát hạn, ứng dụng chỉ đổi danh sách nếu vẫn có thể xác nhận kết quả trong phiên đó. Nếu hết hạn hoặc hủy đúng lúc chờ cập nhật, ứng dụng đóng kết nối để chúng không lệch nhau. Chế độ kết nối lại chỉ khôi phục danh sách đã xác nhận trước lệnh chưa rõ kết quả. Nếu SUBACK đã cấp QoS cao hơn yêu cầu, ứng dụng dừng với lỗi giao thức ngay cả khi người dùng vừa hủy lệnh.
 
 ## Kiểm thử độc lập
 

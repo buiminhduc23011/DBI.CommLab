@@ -106,6 +106,25 @@ public sealed class MqttProtocolExchangeTests : IAsyncDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task InvalidGrantStopsRetryEvenWhenCancelledAtCommit(bool cancel)
+    {
+        var stream = await Open();
+        await Subscribe(stream, "a");
+        using var cancellation = new CancellationTokenSource();
+        var change = _session.SubscribeAsync(new("b", 0), cancellation.Token);
+        var packet = await Packet(stream, 0x82, Ct);
+        if (cancel) await Task.Run(() => HoldCommit(stream, packet, false, cancellation), Ct);
+        else await stream.WriteAsync(new byte[] { 0x90, 4, packet[0], packet[1], 0, 1 }, Ct);
+        Assert.Equal(MqttCode.ProtocolError, (await change).Code);
+        await Wait(() => _session.Status.State != MqttState.Connected, Ct);
+        Assert.Equal(MqttState.Faulted, _session.Status.State);
+        Assert.Equal(MqttCode.ProtocolError, _session.Status.Last.Code);
+        Assert.Equal(1, _session.Status.Attempts);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task CancelBetweenFilterAckAndCommitRetiresTheConnection(bool remove)
     {
         var stream = await Open();

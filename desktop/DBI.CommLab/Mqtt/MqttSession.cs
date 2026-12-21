@@ -279,7 +279,6 @@ public sealed partial class MqttSession : IAsyncDisposable
             try { ack = await SetFilter(link, item, true, timeout.Token).ConfigureAwait(false); }
             catch (Exception ex) when (ex.GetBaseException() is BoundedMqttAdapter.OutboundTooLargeException)
             {
-                lock (_gate) _desired.Remove(item.Filter);
                 ack = new(MqttCode.PacketTooLarge, $"Filter exceeds the new broker limit · {item.Filter}");
             }
             results.Add(new(link.Generation, item.Filter, ack));
@@ -291,6 +290,11 @@ public sealed partial class MqttSession : IAsyncDisposable
             token.ThrowIfCancellationRequested();
             if (client.IsConnected && !link.Lost.Task.IsCompleted)
             {
+                // Commit membership and diagnostics together. A second loss partway
+                // through this loop must leave all confirmed filters available to retry.
+                foreach (var (_, filter, ack) in results)
+                    if (ack.Success) _active[filter] = new(filter, _desired[filter].Qos, ack.Granted!.Value);
+                    else _desired.Remove(filter);
                 _restoration = results.AsReadOnly();
                 _state = MqttState.Connected;
                 _last = status;

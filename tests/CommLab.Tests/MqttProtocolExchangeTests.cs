@@ -86,6 +86,27 @@ public sealed class MqttProtocolExchangeTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task InterruptedRestorationRetriesAllPreviouslyConfirmedFilters()
+    {
+        var stream = await Open();
+        string[] filters = ["alpha-long-topic", "lost", "b"];
+        foreach (var filter in filters) await Subscribe(stream, filter);
+        stream.Close();
+        var next = await Accept("20080000052700000010");
+        var denied = await Packet(next, 0x82, Ct);
+        Assert.Equal("lost", Encoding.UTF8.GetString(denied[5..^1]));
+        await next.WriteAsync(new byte[] { 0x90, 4, denied[0], denied[1], 0, 0x87 }, Ct);
+        Assert.Equal("b", Encoding.UTF8.GetString((await Packet(next, 0x82, Ct))[5..^1]));
+        next.Close();
+        var final = await Accept("2003000000");
+        foreach (var filter in filters) await Subscribe(final, filter, auto: true);
+        await Wait(() => _session.Status.State == MqttState.Connected, Ct);
+        Assert.Equal(filters, _session.Restoration.Select(x => x.Filter));
+        Assert.Equal(filters, _session.Active.Select(x => x.Filter));
+        Assert.All(_session.Restoration, result => Assert.Equal(3, result.Generation));
+    }
+
+    [Fact]
     public async Task ReducedPacketLimitOnReconnectSkipsOnlyImpossibleFilter()
     {
         var stream = await Open();
@@ -274,6 +295,7 @@ public sealed class MqttProtocolExchangeTests : IAsyncDisposable
 
     [Theory]
     [InlineData("2009000006150003414243")]
+    [InlineData("20070000041A000161")]
     [InlineData("2008000005160002CAFE")]
     [InlineData("2006000003240000")]
     [InlineData("2003000001")]

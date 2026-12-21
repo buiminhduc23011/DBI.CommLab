@@ -21,10 +21,7 @@ public sealed partial class MqttSession
         var capabilities = link.Options!;
         if (_profile.Version == "5.0" && (!capabilities.WildcardSubscriptionAvailable && filter.IndexOfAny(['+', '#']) >= 0 ||
             !capabilities.SharedSubscriptionAvailable && filter.StartsWith("$share/", StringComparison.Ordinal)))
-        {
-            if (restoring) lock (_gate) _desired.Remove(filter);
             return new(MqttCode.SubscriptionDenied, "The broker does not support this filter.");
-        }
         var options = new MqttClientSubscribeOptionsBuilder()
             .WithTopicFilter(filter, (MqttQualityOfServiceLevel)requested).Build();
         var response = await link.Client.SubscribeAsync(options, ct).ConfigureAwait(false);
@@ -33,17 +30,17 @@ public sealed partial class MqttSession
         {
             if (!Current(link, ct)) return Stale;
             if ((int)code >= 128)
-            {
-                if (restoring) _desired.Remove(filter);
                 return new(MqttCode.SubscriptionDenied, "SUBACK · " + code);
-            }
             if ((int)code > requested)
             {
                 link.Lost.TrySetResult(InvalidPacket);
                 return InvalidPacket;
             }
-            _desired[filter] = subscription;
-            _active[filter] = new(filter, requested, (int)code);
+            if (!restoring)
+            {
+                _desired[filter] = subscription;
+                _active[filter] = new(filter, requested, (int)code);
+            }
         }
         return new(MqttCode.Subscribed, $"SUBACK · QoS {(int)code} granted (requested {requested}).", (int)code);
     }

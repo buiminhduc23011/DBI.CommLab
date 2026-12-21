@@ -52,11 +52,11 @@ internal static class MqttWireFields
             while (properties.Remaining > 0)
             {
                 int key = properties.Length();
-                // No topic aliases, enhanced authentication or subscription IDs
+                // No topic aliases, response information, enhanced authentication or subscription IDs
                 // are requested by this client. Accept only properties for this packet.
                 bool allowed = type switch
                 {
-                    2 => key is 0x11 or 0x12 or 0x13 or 0x1a or 0x1c or 0x1f or 0x21 or 0x22 or
+                    2 => key is 0x11 or 0x12 or 0x13 or 0x1c or 0x1f or 0x21 or 0x22 or
                         0x24 or 0x25 or 0x26 or 0x27 or 0x28 or 0x29 or 0x2a,
                     3 => key is 0x01 or 0x02 or 0x03 or 0x08 or 0x09 or 0x26,
                     14 => key is 0x1c or 0x1f or 0x26,
@@ -74,7 +74,7 @@ internal static class MqttWireFields
                     case 0x02 or 0x11:
                         properties.Take(4);
                         break;
-                    case 0x03 or 0x12 or 0x1a or 0x1c or 0x1f:
+                    case 0x03 or 0x12 or 0x1c or 0x1f:
                         properties.Text();
                         break;
                     case 0x08: properties.Text(topic: true); break;

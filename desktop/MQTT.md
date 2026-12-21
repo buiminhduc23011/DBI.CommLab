@@ -21,7 +21,7 @@ Ví dụ sự kiện do fixture tạo ra, đã lược bỏ nội dung.
 
 Với 5.0, `$share/<group>/<filter>` có nghĩa đăng ký theo nhóm khi broker hỗ trợ. Với 3.1.1, đầu `$share/` là phần bình thường của filter. Khi broker giảm giới hạn gói, filter không còn vừa sẽ bị bỏ khỏi phiên đang chạy với thông báo. Những filter còn phù hợp vẫn được khôi phục. QoS 2 chỉ đưa một bản vào history cho mỗi packet ID đang chờ PUBREL. Sau PUBREL, ID đó dùng lại được kể cả với cùng payload. Nếu broker đã chấp nhận ở PUBREC nhưng mất ID ở PUBCOMP, kết quả gửi chưa rõ và kết nối lỗi dừng lại.
 
-Ứng dụng chỉ dùng phương thức đăng nhập thông thường. Nếu broker trả về AUTH hoặc thuộc tính xác thực nâng cao chưa yêu cầu, ứng dụng đóng phiên và báo lỗi giao thức. Kết quả đăng ký lại được giữ riêng theo từng filter trong thế hệ mới nhất, kể cả trường hợp nhiều filter thất bại.
+Ứng dụng chỉ dùng phương thức đăng nhập thông thường. Nếu broker trả về AUTH, thuộc tính xác thực nâng cao hoặc Response Information chưa yêu cầu, ứng dụng đóng phiên và báo lỗi giao thức. Kết quả đăng ký lại được giữ riêng theo từng filter trong thế hệ mới nhất, kể cả trường hợp nhiều filter thất bại. Chỉ chốt việc bỏ filter lỗi cùng lúc công bố kết quả khi khôi phục xong. Nếu kết nối rớt giữa lượt khôi phục, lần thử tiếp theo dùng đủ danh sách đã xác nhận trước đó.
 
 ## Hiệu chuẩn và đo lại
 

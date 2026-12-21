@@ -12,10 +12,10 @@ namespace DBI.CommLab.Mqtt;
 
 public sealed partial class MqttSession : IAsyncDisposable
 {
-    private sealed class Login(string username, byte[] secret)
+    private sealed class Login(string? username, byte[]? secret)
     {
-        public readonly string User = username;
-        public readonly byte[] Secret = secret;
+        public readonly string? User = username;
+        public readonly byte[]? Secret = secret;
     }
 
     private sealed class Link(long generation, CancellationToken lifetime) : IDisposable
@@ -76,7 +76,22 @@ public sealed partial class MqttSession : IAsyncDisposable
 
     internal bool Matches(BrokerProfile profile) => _profile == (profile with { Filters = _profile.Filters });
 
-    public Task<MqttResult> ConnectAsync(CancellationToken token, string username = "", string password = "",
+    private static readonly UTF8Encoding Strict = new(false, true);
+    private static readonly MqttResult BadLogin = new(MqttCode.Invalid, "Check the username and password format.");
+
+    public Task<MqttResult> ConnectAsync(CancellationToken token, string? username = null, string? password = null,
+        bool allowPlaintext = false)
+    {
+        if (password == null) return ConnectBinaryAsync(token, username, null, allowPlaintext);
+        if (password.Length > ushort.MaxValue) return Task.FromResult(BadLogin);
+        byte[] data;
+        try { data = Strict.GetBytes(password); }
+        catch (EncoderFallbackException) { return Task.FromResult(BadLogin); }
+        try { return ConnectBinaryAsync(token, username, data, allowPlaintext); }
+        finally { CryptographicOperations.ZeroMemory(data); }
+    }
+
+    public Task<MqttResult> ConnectBinaryAsync(CancellationToken token, string? username, byte[]? password,
         bool allowPlaintext = false)
     {
         lock (_gate)
@@ -84,12 +99,13 @@ public sealed partial class MqttSession : IAsyncDisposable
             if (_disposed) return Task.FromResult(Disposed);
             if (_lifetime != null) return Task.FromResult(Busy);
             if (token.IsCancellationRequested) return Task.FromResult(Cancelled);
-            if (username.Length > 0 && !TopicRules.StringValid(username) ||
-                password.Length > 0 && (username.Length == 0 || !TopicRules.StringValid(password)))
-                return Task.FromResult(new MqttResult(MqttCode.Invalid, "Check the username and password format."));
-            if (!_profile.Tls && username.Length != 0 && !allowPlaintext)
+            if (username is { Length: > 0 } && !TopicRules.StringValid(username) ||
+                password is { Length: > ushort.MaxValue } || password != null && username == null && _profile.Version == "3.1.1")
+                return Task.FromResult(BadLogin);
+            bool credentials = username != null || password != null;
+            if (!_profile.Tls && credentials && !allowPlaintext)
                 return Task.FromResult(new MqttResult(MqttCode.InsecureCredentials, "Confirm sending credentials over plain TCP."));
-            var login = username.Length == 0 ? null : new Login(username, Encoding.UTF8.GetBytes(password));
+            var login = credentials ? new Login(username, password?.ToArray()) : null;
             _hasCredentials = login != null;
             var first = new TaskCompletionSource<MqttResult>(TaskCreationOptions.RunContinuationsAsynchronously);
             var source = _lifetime = new CancellationTokenSource();
@@ -174,7 +190,7 @@ public sealed partial class MqttSession : IAsyncDisposable
         finally
         {
             cancel.Unregister();
-            if (login != null) CryptographicOperations.ZeroMemory(login.Secret);
+            if (login?.Secret != null) CryptographicOperations.ZeroMemory(login.Secret);
             lock (_gate)
             {
                 bool stopped = token.IsCancellationRequested;
@@ -199,7 +215,11 @@ public sealed partial class MqttSession : IAsyncDisposable
             .WithProtocolVersion(v5 ? MqttProtocolVersion.V500 : MqttProtocolVersion.V311)
             .WithTimeout(MqttLimits.Timeout).WithoutPacketFragmentation();
         if (v5) options.WithMaximumPacketSize(MqttLimits.PacketBytes).WithReceiveMaximum(MqttLimits.BatchCount);
-        if (login != null) options.WithCredentials(login.User, login.Secret);
+        if (login != null)
+        {
+            adapter.PasswordOnly = login.User == null;
+            options.WithCredentials(login.User ?? "", login.Secret);
+        }
         if (_profile.Tls)
         {
             options.WithTlsOptions(tls =>
@@ -251,7 +271,13 @@ public sealed partial class MqttSession : IAsyncDisposable
         {
             if (link.Lost.Task.IsCompleted) return await link.Lost.Task.ConfigureAwait(false);
             using var timeout = Deadline(token);
-            var ack = await SetFilter(link, item, true, timeout.Token).ConfigureAwait(false);
+            MqttResult ack;
+            try { ack = await SetFilter(link, item, true, timeout.Token).ConfigureAwait(false); }
+            catch (Exception ex) when (ex.GetBaseException() is BoundedMqttAdapter.OutboundTooLargeException)
+            {
+                lock (_gate) _desired.Remove(item.Filter);
+                ack = new(MqttCode.PacketTooLarge, $"Filter exceeds the new broker limit · {item.Filter}");
+            }
             if (!ack.Success) status = ack;
         }
 
@@ -281,6 +307,8 @@ public sealed partial class MqttSession : IAsyncDisposable
                     return Task.CompletedTask;
                 }
                 var message = e.ApplicationMessage;
+                if (message.QualityOfServiceLevel == MQTTnet.Protocol.MqttQualityOfServiceLevel.ExactlyOnce &&
+                    !link.Adapter.DeliverQosTwo()) return Task.CompletedTask;
                 if (TopicRules.NameError(message.Topic) != null || message.TopicAlias != 0)
                 {
                     _wireGaps++;

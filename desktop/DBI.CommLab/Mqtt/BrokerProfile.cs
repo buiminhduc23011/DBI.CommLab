@@ -39,7 +39,7 @@ public sealed record BrokerProfile
             if (Filters == null) return "Missing filter list.";
             var unique = new HashSet<string>(StringComparer.Ordinal);
             foreach (var s in Filters)
-                if (s == null || s.Qos is < 0 or > 2 || TopicRules.FilterError(s.Filter) != null || !unique.Add(s.Filter))
+                if (s == null || s.Qos is < 0 or > 2 || TopicRules.FilterError(s.Filter, Version) != null || !unique.Add(s.Filter))
                     return "Invalid or duplicate filter.";
             return null;
         }
@@ -61,10 +61,10 @@ public static class TopicRules
         !StringValid(topic) ? "Use a topic of 1–65535 UTF-8 bytes without NUL." :
         topic!.Contains('+') || topic.Contains('#') ? "Publish to a concrete topic without wildcards." : null;
 
-    public static string? FilterError(string? filter)
+    public static string? FilterError(string? filter, string version = "5.0")
     {
         if (!StringValid(filter)) return "Use a filter of 1–65535 UTF-8 bytes without NUL.";
-        if (filter!.StartsWith("$share/", StringComparison.Ordinal))
+        if (filter!.StartsWith("$share/", StringComparison.Ordinal) && version == "5.0")
         {
             int end = filter.IndexOf('/', 7);
             if (end <= 7 || end == filter.Length - 1 || filter.AsSpan(7, end - 7).IndexOfAny('+', '#') >= 0)
@@ -79,10 +79,11 @@ public static class TopicRules
         return null;
     }
 
-    public static bool Matches(string filter, string topic)
+    public static bool Matches(string filter, string topic, string version = "5.0")
     {
-        if (FilterError(filter) != null || NameError(topic) != null) return false;
-        if (filter.StartsWith("$share/", StringComparison.Ordinal)) filter = filter[(filter.IndexOf('/', 7) + 1)..];
+        if (FilterError(filter, version) != null || NameError(topic) != null) return false;
+        if (version == "5.0" && filter.StartsWith("$share/", StringComparison.Ordinal))
+            filter = filter[(filter.IndexOf('/', 7) + 1)..];
         if (topic.StartsWith('$') && filter[0] is '#' or '+') return false;
         var levels = topic.Split('/');
         var pattern = filter.Split('/');

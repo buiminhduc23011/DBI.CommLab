@@ -2,7 +2,8 @@ using System.Buffers;
 using System.IO;
 using System.Net;
 using System.Security.Cryptography.X509Certificates;
-using System.Text;
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
 using MQTTnet;
 using MQTTnet.Adapter;
 using MQTTnet.Channel;
@@ -67,20 +68,24 @@ internal sealed class IncomingBudget
 
 internal sealed class BoundedMqttAdapter : IMqttClientAdapterFactory
 {
+    private readonly ConcurrentQueue<bool> _deliver = new();
+    public bool DeliverQosTwo() => _deliver.TryDequeue(out var deliver) && deliver;
+    public bool PasswordOnly { get; set; }
+    public volatile int FailedCompletion = -1;
     public IncomingBudget Budget { get; } = new();
     public volatile bool TooLarge, Malformed, CertificateRejected;
     public volatile uint OutboundLimit = uint.MaxValue;
 
     public IMqttChannelAdapter CreateClientAdapter(MqttClientOptions options, MqttPacketInspector inspector, IMqttNetLogger logger)
     {
-        var channel = new GuardedChannel(new MqttTcpChannel(options), this);
+        var channel = new GuardedChannel(new MqttTcpChannel(options), this, options.ProtocolVersion == MqttProtocolVersion.V500);
         var formatter = new MqttPacketFormatterAdapter(options.ProtocolVersion,
             new MqttBufferWriter(options.WriterBufferSize, options.WriterBufferSizeMax));
         var adapter = new MqttChannelAdapter(channel, formatter, logger)
         {
             AllowPacketFragmentation = false, PacketInspector = inspector
         };
-        return new Acknowledgements(adapter);
+        return new Acknowledgements(adapter, this);
     }
 
     internal sealed class OutboundTooLargeException : Exception;
@@ -89,9 +94,9 @@ internal sealed class BoundedMqttAdapter : IMqttClientAdapterFactory
         public MqttPubRecReasonCode Code { get; } = code;
     }
 
-    private sealed class GuardedChannel(IMqttChannel inner, BoundedMqttAdapter owner) : IMqttChannel
+    private sealed class GuardedChannel(IMqttChannel inner, BoundedMqttAdapter owner, bool v5) : IMqttChannel
     {
-        private static readonly UTF8Encoding Strict = new(false, true);
+        private byte _flags;
         private int _header, _length, _left;
         private bool _publish;
 
@@ -107,7 +112,18 @@ internal sealed class BoundedMqttAdapter : IMqttClientAdapterFactory
         {
             // The factory disables fragmentation so this is the complete encoded packet.
             if (!end || bytes.Length > owner.OutboundLimit) throw new OutboundTooLargeException();
+            if (owner.PasswordOnly && bytes.FirstSpan[0] == 0x10)
+            {
+                if (!v5 || !bytes.IsSingleSegment) throw Invalid();
+                return SendCredentials(MqttWireFields.PasswordOnly(bytes.FirstSpan), token);
+            }
             return inner.WriteAsync(bytes, end, token);
+        }
+
+        private async Task SendCredentials(byte[] packet, CancellationToken token)
+        {
+            try { await inner.WriteAsync(new ReadOnlySequence<byte>(packet), true, token).ConfigureAwait(false); }
+            finally { CryptographicOperations.ZeroMemory(packet); }
         }
 
         private InvalidDataException Invalid()
@@ -126,7 +142,12 @@ internal sealed class BoundedMqttAdapter : IMqttClientAdapterFactory
             {
                 if (read > _left) throw Invalid();
                 _left -= read;
-                if (_left == 0 && _publish) ValidateTopic(buffer);
+                if (_left == 0)
+                {
+                    if (buffer.Length != _length) throw Invalid();
+                    try { MqttWireFields.Validate(_flags, buffer, v5); }
+                    catch (InvalidDataException) { throw Invalid(); }
+                }
                 return read;
             }
             for (int i = offset; i < offset + read; i++)
@@ -134,6 +155,7 @@ internal sealed class BoundedMqttAdapter : IMqttClientAdapterFactory
                 byte b = buffer[i];
                 if (_header == 0)
                 {
+                    _flags = b;
                     _publish = (b >> 4) == 3;
                     if (_publish && ((b & 6) == 6 || (b & 14) == 8)) throw Invalid();
                     _length = 0;
@@ -154,6 +176,7 @@ internal sealed class BoundedMqttAdapter : IMqttClientAdapterFactory
                     throw new InvalidDataException("MQTT packet exceeds receive limit.");
                 }
                 if (_header > 2 && b == 0 || _publish && _length < 3 || i != offset + read - 1) throw Invalid();
+                if (_length == 0 && b == 0 && (_flags >> 4) is not (13 or 14 or 15)) throw Invalid();
                 _left = _length;
                 _header = 0;
                 if (_publish) await owner.Budget.AdmitAsync(size, token).ConfigureAwait(false);
@@ -161,23 +184,16 @@ internal sealed class BoundedMqttAdapter : IMqttClientAdapterFactory
             return read;
         }
 
-        // No inbound topic aliases are advertised. Verify UTF-8 before SDK replacement fallback.
-        private void ValidateTopic(byte[] body)
-        {
-            if (body.Length != _length) throw Invalid();
-            int size = (body[0] << 8) | body[1];
-            if (size == 0 || size > _length - 2) throw Invalid();
-            var bytes = body.AsSpan(2, size);
-            if (bytes.IndexOfAny((byte)0, (byte)'#', (byte)'+') >= 0) throw Invalid();
-            try { Strict.GetCharCount(bytes); }
-            catch (DecoderFallbackException) { throw Invalid(); }
-        }
     }
 
     // MQTTnet 5.1.0.1559 normally proceeds to PUBREL even on a negative PUBREC.
     // MQTT 5 §4.3.3 ends that exchange at PUBREC. Stop just this request before the send.
-    private sealed class Acknowledgements(IMqttChannelAdapter inner) : IMqttChannelAdapter
+    private sealed class Acknowledgements(IMqttChannelAdapter inner, BoundedMqttAdapter owner) : IMqttChannelAdapter
     {
+        // Updated on the single packet reader, in wire order, before MQTTnet enqueues
+        // messages for its independent callback task. A repeated QoS 2 PUBLISH still
+        // gets a PUBREC, but only the first is delivered until the matching PUBREL.
+        private readonly HashSet<ushort> _outstanding = [];
         private volatile MqttPubRecPacket? _denied;
         public X509Certificate2 ClientCertificate => inner.ClientCertificate;
         public EndPoint RemoteEndPoint => inner.RemoteEndPoint;
@@ -195,6 +211,11 @@ internal sealed class BoundedMqttAdapter : IMqttClientAdapterFactory
         {
             var packet = await inner.ReceivePacketAsync(ct).ConfigureAwait(false);
             if (packet is MqttPubRecPacket rec && (int)rec.ReasonCode >= 128) _denied = rec;
+            if (packet is MqttPublishPacket { QualityOfServiceLevel: MqttQualityOfServiceLevel.ExactlyOnce } publish)
+                owner._deliver.Enqueue(_outstanding.Add(publish.PacketIdentifier));
+            else if (packet is MqttPubRelPacket release) _outstanding.Remove(release.PacketIdentifier);
+            else if (packet is MqttPubCompPacket complete && complete.ReasonCode != MqttPubCompReasonCode.Success)
+                owner.FailedCompletion = complete.PacketIdentifier;
             return packet;
         }
 

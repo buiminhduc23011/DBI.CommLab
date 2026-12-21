@@ -2,7 +2,7 @@
 
 Mỗi broker dùng một phiên riêng. Khi mở workspace, mọi phiên ở Disconnected. Người vận hành chọn broker, kiểm tra địa chỉ, cổng, phiên bản 3.1.1 hoặc 5.0, TLS, client ID và chọn Connect. Ứng dụng không tự đăng ký #. Dùng bộ lọc hẹp trước, ví dụ `lab/+/speed`. Hãy đặt client ID riêng. Hai phiên không dùng chung client ID trong ứng dụng vì broker có thể ngắt phiên trước khi thấy ID trùng.
 
-Chỉ nhập username và password lúc kết nối. Chọn TLS để Windows xác minh chuỗi chứng chỉ và tên máy. Lỗi xác thực hoặc chứng chỉ dừng kết nối. Không có tự hạ cấp. TCP thường truyền thông tin xác thực ở dạng có thể đọc được trên đường truyền và cần xác nhận riêng. Credential không thuộc cấu hình lưu, event, kết quả lệnh hay nhật ký. Disconnect giải phóng dữ liệu đăng nhập của phiên. Không ghi payload vào Output.
+Chỉ nhập username và password lúc kết nối. Với MQTT 3.1.1 phải có username nếu gửi password. MQTT 5.0 cho phép chỉ có password. Bỏ trống trường tùy chọn trên form để không gửi trường đó. Runtime phân biệt vắng mặt và trường rỗng, hỗ trợ mật khẩu nhị phân đến 65.535 byte. Chọn TLS để Windows xác minh chuỗi chứng chỉ và tên máy. Lỗi xác thực hoặc chứng chỉ dừng kết nối. Không có tự hạ cấp. TCP thường truyền thông tin xác thực ở dạng có thể đọc được trên đường truyền và cần xác nhận riêng. Credential không thuộc cấu hình lưu, event, kết quả lệnh hay nhật ký. Disconnect giải phóng dữ liệu đăng nhập của phiên. Không ghi payload vào Output.
 
 ## Trạng thái và lệnh
 
@@ -18,6 +18,8 @@ Ví dụ sự kiện do fixture tạo ra, đã lược bỏ nội dung.
 ```
 
 Đối chiếu [OASIS 3.1.1](https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/os/mqtt-v3.1.1-os.html) và [OASIS 5.0](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html), mục 1.5, 3, 4.3 và 4.7. [MQTTnet 5.1.0.1559](https://github.com/dotnet/MQTTnet/tree/8321806acf1dbd075fcdf8e34218ba7bc25844c8/Source/MQTTnet) chạy ngay trong tiến trình WPF. MQTTnet.Server chỉ dành cho fixture loopback.
+
+Với 5.0, `$share/<group>/<filter>` có nghĩa đăng ký theo nhóm khi broker hỗ trợ. Với 3.1.1, đầu `$share/` là phần bình thường của filter. Khi broker giảm giới hạn gói, filter không còn vừa sẽ bị bỏ khỏi phiên đang chạy với thông báo. Những filter còn phù hợp vẫn được khôi phục. QoS 2 chỉ đưa một bản vào history cho mỗi packet ID đang chờ PUBREL. Sau PUBREL, ID đó dùng lại được kể cả với cùng payload. Nếu broker đã chấp nhận ở PUBREC nhưng mất ID ở PUBCOMP, kết quả gửi chưa rõ và kết nối lỗi dừng lại.
 
 ## Hiệu chuẩn và đo lại
 

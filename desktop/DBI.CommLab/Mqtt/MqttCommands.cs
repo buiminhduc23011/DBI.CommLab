@@ -8,7 +8,7 @@ public sealed partial class MqttSession
 {
     public Task<MqttResult> SubscribeAsync(Subscription subscription, CancellationToken token)
     {
-        if (TopicRules.FilterError(subscription.Filter) is { } invalid)
+        if (TopicRules.FilterError(subscription.Filter, _profile.Version) is { } invalid)
             return Task.FromResult(new MqttResult(MqttCode.Invalid, invalid));
         if (subscription.Qos is < 0 or > 2)
             return Task.FromResult(new MqttResult(MqttCode.Invalid, "Choose QoS 0, 1 or 2."));
@@ -50,7 +50,8 @@ public sealed partial class MqttSession
 
     public Task<MqttResult> UnsubscribeAsync(string filter, CancellationToken token)
     {
-        if (TopicRules.FilterError(filter) is { } invalid) return Task.FromResult(new MqttResult(MqttCode.Invalid, invalid));
+        if (TopicRules.FilterError(filter, _profile.Version) is { } invalid)
+            return Task.FromResult(new MqttResult(MqttCode.Invalid, invalid));
         return Execute(null, async (link, ct) =>
         {
             var options = new MqttClientUnsubscribeOptionsBuilder().WithTopicFilter(filter).Build();
@@ -83,6 +84,12 @@ public sealed partial class MqttSession
             var packet = new MqttApplicationMessageBuilder().WithTopic(topic).WithPayload(bytes)
                 .WithQualityOfServiceLevel((MqttQualityOfServiceLevel)qos).WithRetainFlag(retain).Build();
             var response = await link.Client.PublishAsync(packet, ct).ConfigureAwait(false);
+            if (qos == 2 && response.PacketIdentifier == link.Adapter.FailedCompletion)
+            {
+                var failure = new MqttResult(MqttCode.Uncertain, "PUBCOMP · broker lost the packet ID after PUBREC. " + Uncertain.Message);
+                link.Lost.TrySetResult(failure);
+                return failure;
+            }
             if (response.ReasonCode is not (MqttClientPublishReasonCode.Success or MqttClientPublishReasonCode.NoMatchingSubscribers))
                 return new(MqttCode.PublishDenied, "Publish rejected · " + response.ReasonCode);
             lock (_gate)

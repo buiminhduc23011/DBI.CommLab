@@ -1,34 +1,42 @@
-﻿using System.Text;
+﻿using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
-using System.Windows.Documents;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Navigation;
-using System.Windows.Shapes;
+using System.Windows.Threading;
+using DBI.CommLab.Models;
 using DBI.CommLab.Storage;
+using DBI.CommLab.UI;
+using DBI.CommLab.Workspace;
 using Microsoft.Win32;
+using static DBI.CommLab.UI.Controls;
+using static DBI.CommLab.Workspace.EditDecision;
 
 namespace DBI.CommLab;
 
-/// <summary>
-/// Interaction logic for MainWindow.xaml
-/// </summary>
 public partial class MainWindow : Window
 {
     private readonly Runtime.PlcRuntime _plc = new();
     private readonly WorkspaceStore _store = new(WorkspaceStore.DefaultRoot());
-    private WorkspaceDocument? _document;
-    private bool _storageBusy;
-    public string PlcState => _plc.State.ToString();
-    private bool _closed, _initializing = true, _closeRequested;
+    private WorkspaceSession? _session;
+    private WorkspaceDocument? _document => _session?.Document;
+    private WorkspaceLayout Layout => _session!.Layout;
+    private bool _closed, _storageBusy, _initializing = true, _closeRequested;
+    private readonly DispatcherTimer _layoutSave = new() { Interval = TimeSpan.FromMilliseconds(350) };
+    private readonly Dictionary<string, ShellAction> _actions = new();
+    private static string ProductVersion => typeof(App).Assembly.GetName().Version!.ToString(3);
 
     public MainWindow()
     {
+        Theme(false);
         InitializeComponent();
-        DataContext = this;
+        Version.Text = "v" + ProductVersion;
+        BuildActions();
+        InitializeOutput();
+        _layoutSave.Tick += (_, _) => FlushLayout();
+        PreviewKeyDown += HandleShortcut;
+        Closing += BeforeClose;
+        SizeChanged += (_, _) => { if (_session != null) FitPanels(); };
         IsEnabled = false;
         Loaded += async (_, _) =>
         {
@@ -37,41 +45,179 @@ public partial class MainWindow : Window
             if (_closeRequested) Close();
             else IsEnabled = true;
         };
-        Closing += async (_, args) =>
-        {
-            if (_closed) return;
-            args.Cancel = true;
-            if (_initializing) { _closeRequested = true; return; }
-            if ((!IsEnabled && !_closeRequested) || _storageBusy) return;
-            _closeRequested = false;
-            IsEnabled = false;
-            await System.Windows.Threading.Dispatcher.Yield();
-            try { await _plc.DisposeAsync(); }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, "PLC disconnect error"); }
-            _closed = true;
-            Close();
-        };
     }
 
-    private static string ProductVersion => typeof(App).Assembly.GetName().Version!.ToString(3);
+    private async void BeforeClose(object? sender, CancelEventArgs args)
+    {
+        if (_closed) return;
+        args.Cancel = true;
+        if (_initializing) { _closeRequested = true; return; }
+        if ((!IsEnabled && !_closeRequested) || _storageBusy || _session?.Changing == true || !FinishEditing()) return;
+        _closeRequested = false;
+        if (_session?.Dirty == true)
+        {
+            var decision = Decide();
+            if (decision == Cancel || decision == Save && !await SaveDataAsync()) return;
+            if (decision == Discard) _layoutSave.Stop();
+        }
+        IsEnabled = false;
+        FlushLayout();
+        await System.Windows.Threading.Dispatcher.Yield();
+        try { await _plc.DisposeAsync(); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "PLC disconnect error"); }
+        _closed = true;
+        Close();
+    }
 
     private async Task ReloadWorkspaceAsync()
     {
+        _layoutSave.Stop();
+        _views.Clear();
+        Notice.Visibility = Visibility.Collapsed;
         try
         {
-            _document = await Task.Run(_store.Load);
-            StorageInfo.Text = $"{_document.Profiles.Count} PLC profiles · Offline";
+            _session = await Task.Run(() => new WorkspaceSession(_store));
+            Theme(Layout.Dark);
+            if (_session.Warning != null) Notify(_session.Warning, true);
+            Render();
+            Log("Workspace", $"Opened offline · {_document!.Profiles.Count} PLC profiles.");
         }
         catch (Exception error)
         {
-            _document = null;
-            StorageInfo.Text = $"Cannot open workspace. Preserve the original and restore a verified backup. {error.Message}";
+            _session = null;
+            Panes.Children.Clear();
+            ExplorerItems.Children.Clear();
+            Notify($"Cannot open workspace. Use File → Recover previous save or Recover import backup. {error.Message}", true);
         }
+        RecoverImport.IsEnabled = RecoverPrevious.IsEnabled = _session == null;
+        CommandManager.InvalidateRequerySuggested();
     }
+
+    private void LayoutChanged()
+    {
+        if (_session is null || _session.LayoutDamaged) return;
+        _layoutSave.Stop();
+        _layoutSave.Start();
+    }
+
+    private void FlushLayout()
+    {
+        if (!_layoutSave.IsEnabled) return;
+        _layoutSave.Stop();
+        try { _session!.PersistLayout(); }
+        catch (Exception ex) { Notify($"Layout was not saved. {ex.Message}", true); }
+    }
+
+    private void Notify(string text, bool error = false)
+    {
+        StorageInfo.Text = text;
+        StorageInfo.SetResourceReference(TextBlock.ForegroundProperty, error ? "Error" : "Ink");
+        Notice.Visibility = Visibility.Visible;
+        Log(error ? "Error" : "Workspace", text);
+    }
+
+    private void DismissClick(object sender, RoutedEventArgs e) => Notice.Visibility = Visibility.Collapsed;
+
+    private void BuildActions()
+    {
+        void Register(string id, string label, string icon, Action action, Func<bool>? enabled = null) =>
+            _actions[id] = new(label, icon, () =>
+            {
+                try { if (FinishEditing()) action(); }
+                catch (Exception ex) { Notify(ex.Message, true); }
+            }, () => _session != null && !_storageBusy && !_session.Changing && (enabled?.Invoke() ?? true));
+
+        Register("NewProfile", "New PLC", "\uE710", NewProfile);
+        Register("NewTable", "New table", "\uE8A5", NewTable, () => _session?.ActiveProfile != null);
+        Register("Save", "Save", "\uE74E", async () => await SaveDataAsync(), () => _session!.Dirty || _document!.Revision != null);
+        Register("RenameTable", "Rename table…", "\uE8AC", RenameTable, () => CurrentTable != null);
+        Register("DeleteTable", "Delete table…", "\uE74D", DeleteTable, () => CurrentTable != null);
+        Register("Explorer", "Explorer", "\uE8B7", () => { Layout.ShowExplorer = !Layout.ShowExplorer; FitPanels(); LayoutChanged(); });
+        Register("Output", "Output", "\uE756", () => { Layout.ShowOutput = !Layout.ShowOutput; FitPanels(); LayoutChanged(); });
+        Register("Theme", "Switch theme", "\uE706", () => { Theme(Layout.Dark = !Layout.Dark); LayoutChanged(); });
+        Register("Reset", "Reset layout", "\uE777", () =>
+        {
+            _session!.ResetLayout();
+            Notice.Visibility = Visibility.Collapsed;
+            Render();
+            Log("Workspace", "Reset layout.");
+        });
+        Register("SplitRight", "Split right", "\uE89F", () => Change(() => Layout.Split(Division.Right)), () => Layout.All.Count() > 1);
+        Register("SplitBelow", "Split below", "\uE74B", () => Change(() => Layout.Split(Division.Below)), () => Layout.All.Count() > 1);
+        Register("Merge", "Join groups", "\uE8A1", () => Change(Layout.Merge), () => Layout.IsSplit);
+        Register("Other", "Move to other group", "\uE8AB", () => Change(Layout.MoveToOtherGroup), () => Layout.IsSplit);
+        Register("Earlier", "Move tab left", "\uE72B", () => Change(() => Layout.Move(-1)), () => Layout.Current.Tabs.Count > 1);
+        Register("Later", "Move tab right", "\uE72A", () => Change(() => Layout.Move(1)), () => Layout.Current.Tabs.Count > 1);
+        Register("Next", "Next tab", "\uE76C", () => Change(() => Layout.Cycle(1)), () => Layout.All.Count() > 1);
+        Register("CloseTab", "Close tab", "\uE711", () => CloseView(Layout.Active!), () => Layout.Active != null);
+
+        FileMenu.Items.Insert(0, MenuFor("NewProfile"));
+        FileMenu.Items.Insert(1, MenuFor("NewTable"));
+        FileMenu.Items.Insert(2, MenuFor("Save", "Ctrl+S"));
+        FileMenu.Items.Insert(3, new Separator());
+        foreach (var id in new[] { "RenameTable", "DeleteTable" }) EditMenu.Items.Add(MenuFor(id));
+        foreach (var id in new[] { "Explorer", "Output", "Theme", "Reset" }) ViewMenu.Items.Add(MenuFor(id));
+        foreach (var id in new[] { "SplitRight", "SplitBelow", "Merge", "Other", "Earlier", "Later", "Next", "CloseTab" })
+            WindowMenu.Items.Add(MenuFor(id, id switch { "Next" => "Ctrl+Tab", "CloseTab" => "Ctrl+W", _ => "" }));
+        foreach (var id in new[] { "NewProfile", "NewTable", "Save" }) Tools.Children.Add(ToolFor(id));
+        foreach (var id in new[] { "Explorer", "Output", "SplitRight", "SplitBelow", "Theme" })
+            ViewTools.Children.Add(ToolFor(id, true));
+    }
+
+    private MenuItem MenuFor(string id, string hint = "")
+    {
+        var action = _actions[id];
+        return new MenuItem { Header = action.Label, Icon = Glyph(action.Icon), Command = action,
+            InputGestureText = hint }.Id("Menu:" + id);
+    }
+
+    private Button ToolFor(string id, bool compact = false, string? label = null)
+    {
+        var action = _actions[id];
+        var button = Tool(label ?? action.Label, id, action.Icon, compact);
+        button.Command = action;
+        return button;
+    }
+
+    private void HandleShortcut(object sender, KeyEventArgs e)
+    {
+        if (_session == null || _session.Changing || _storageBusy) return;
+        if (e.Key == Key.F6)
+        {
+            e.Handled = true;
+            if (!FinishEditing()) return;
+            if (Explorer.IsKeyboardFocusWithin || LogFilter.IsKeyboardFocusWithin && !Layout.ShowExplorer)
+            {
+                if (Layout.Active is { } id) _tabs[id].Focus();
+                else Panes.MoveFocus(new(FocusNavigationDirection.First));
+            }
+            else if (Panes.IsKeyboardFocusWithin && Layout.ShowOutput) LogFilter.Focus();
+            else if (Layout.ShowExplorer) ExplorerItems.Children.OfType<Button>().FirstOrDefault()?.Focus();
+            else if (Layout.Active is { } current) _tabs[current].Focus();
+            else Panes.MoveFocus(new(FocusNavigationDirection.First));
+        }
+        if (WorkspaceShortcut.Resolve(e.Key, Keyboard.Modifiers) is not { } shortcut) return;
+        e.Handled = true;
+        if (shortcut == "Previous")
+        {
+            if (FinishEditing()) Change(() => Layout.Cycle(-1));
+        }
+        else _actions[shortcut].Execute(null);
+    }
+
+    private bool FinishEditing() => true;
+
+    private void ShortcutsClick(object sender, RoutedEventArgs e) => MessageBox.Show(this,
+        "Ctrl+S    Save changes\nCtrl+W    Close active view\nCtrl+Tab    Next view\nCtrl+Shift+Tab    Previous view\nF6    Focus next pane\n\nUse Explorer to reopen a closed table. Use Window to split, reorder or join tabs.",
+        "Keyboard shortcuts");
 
     private async void ImportClick(object sender, RoutedEventArgs e)
     {
-        if (_storageBusy || _plc.State != Runtime.PlcState.Offline) return;
+        if (_storageBusy || _plc.State != Runtime.PlcState.Offline || _session?.Dirty == true)
+        {
+            Notify("Save your changes and stop the PLC before importing.", true);
+            return;
+        }
         var dialog = new OpenFileDialog { Title = "Import CommTest", Filter = "CommTest export|commtest.json" };
         if (dialog.ShowDialog(this) != true) return;
         var file = dialog.FileName;
@@ -117,8 +263,8 @@ public partial class MainWindow : Window
     {
         _storageBusy = true;
         IsEnabled = false;
-        try { StorageInfo.Text = await operation(); }
-        catch (Exception error) { StorageInfo.Text = $"Storage operation failed. Check the source and backup. {error.Message}"; }
+        try { Notify(await operation()); }
+        catch (Exception error) { Notify($"Storage operation failed. Check the source and backup. {error.Message}", true); }
         finally { IsEnabled = true; _storageBusy = false; }
     }
 

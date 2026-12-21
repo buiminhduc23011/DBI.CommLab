@@ -94,12 +94,25 @@ public sealed partial class WorkspaceStore(string root)
     public void Save(WorkspaceDocument document)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(document, Json);
+        document.Revision = SaveSnapshot(bytes, document.Revision);
+    }
+
+    public async Task SaveAsync(WorkspaceDocument document)
+    {
+        // Freeze values on their owner thread, never enumerate a live WPF model from the IO thread.
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(document, Json);
+        var revision = document.Revision;
+        document.Revision = await Task.Run(() => SaveSnapshot(bytes, revision));
+    }
+
+    private string SaveSnapshot(byte[] bytes, string? revision)
+    {
         var verified = ReadDocument(bytes);
         using var writer = AcquireWriter();
         var previous = Load();
-        if (document.Revision != previous.Revision)
+        if (revision != previous.Revision)
             throw new IOException("Workspace changed on disk. Reopen before saving.");
-        if (previous.Revision == verified.Revision) return;
+        if (previous.Revision == verified.Revision) return verified.Revision!;
         if (previous.Revision is null)
         {
             var staging = NewStaging(Root);
@@ -114,7 +127,7 @@ public sealed partial class WorkspaceStore(string root)
         {
             ReplaceVerified(Workspace, Path.Combine(Current, "workspace.previous.json"), bytes, previous.Revision);
         }
-        document.Revision = verified.Revision;
+        return verified.Revision!;
     }
 
     private static void ReplaceVerified(string path, string backup, byte[] bytes, string expected)

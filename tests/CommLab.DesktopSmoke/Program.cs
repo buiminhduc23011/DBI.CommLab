@@ -5,9 +5,9 @@ using System.Net;
 using System.Net.Sockets;
 using Microsoft.Data.Sqlite;
 
-if (args.Length != 2 || args[0] != "--case" || args[1] != "startup")
+if (args.Length != 2 || args[0] != "--case" || args[1] is not ("startup" or "workspace"))
 {
-    Console.Error.WriteLine("Expected --case startup");
+    Console.Error.WriteLine("Expected --case startup or workspace");
     return 2;
 }
 
@@ -18,6 +18,17 @@ if (!File.Exists(executable))
 {
     Console.Error.WriteLine($"Desktop executable missing: {executable}");
     return 1;
+}
+
+if (args[1] == "workspace")
+{
+    try
+    {
+        WorkspaceSmoke.Run(executable);
+        Console.WriteLine("PASS workspace");
+        return 0;
+    }
+    catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
 }
 
 static TimeSpan Deadline(string variable, int seconds)

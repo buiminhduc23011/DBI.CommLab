@@ -49,10 +49,10 @@ public partial class MainWindow
         _layoutSave.Stop();
         try
         {
-            await _session!.SaveAsync();
+            if (_session!.Dirty || _document!.Revision != null) await _session.SaveAsync();
             RefreshCommands();
             LayoutChanged();
-            FlushLayout();
+            if (!FlushLayout()) return false;
             Log("Workspace", "Saved changes.");
             return true;
         }
@@ -69,6 +69,7 @@ public partial class MainWindow
         var name = Dialog.Prompt(this, "New PLC", "Create an offline Modbus TCP profile.", "PLC " + (_document!.Profiles.Count + 1));
         if (name == null) return;
         var profile = new PlcProfile { Name = name, WatchTables = [new()] };
+        _session!.BeforeStructureEdit();
         _document.Profiles.Add(profile);
         Layout.ActiveProfileId ??= profile.Id;
         Dirty();
@@ -82,7 +83,7 @@ public partial class MainWindow
         {
             if (id != Layout.ActiveProfileId)
             {
-                FlushLayout();
+                if (!FlushLayout()) return;
                 IsEnabled = false;
                 if (!await _session.ActivateAsync(id, Decide, () => _plc.DisconnectAsync())) return;
                 _views.Clear();
@@ -102,6 +103,7 @@ public partial class MainWindow
         var name = Dialog.Prompt(this, "New table", "Add a watch table to " + p.Name, "Watch Table " + (p.WatchTables.Count + 1));
         if (name == null) return;
         var table = new WatchTable { Name = name };
+        _session.BeforeStructureEdit();
         p.WatchTables.Add(table);
         Dirty();
         Change(() => Layout.Open(ViewId.Watch(p.Id, table.Id)));
@@ -124,6 +126,7 @@ public partial class MainWindow
         var index = profile.WatchTables.IndexOf(table) + 1;
         if (!Dialog.Confirm(this, "Delete table",
             $"Delete table #{index} “{table.Name}” from {profile.Name} and remove its {table.Registers.Count} tags?\n\nTo hide the view and keep its data, use Close tab.", "Delete")) return;
+        _session!.BeforeStructureEdit();
         profile.WatchTables.Remove(table);
         _views.Remove(id);
         Dirty();
@@ -141,7 +144,28 @@ public partial class MainWindow
 
     private void OpenView(ViewId id)
     {
-        if (FinishEditing()) Change(() => Layout.Open(id));
+        if (!FinishEditing()) return;
+        if (_tabs.ContainsKey(id)) SelectView(() => Layout.Open(id));
+        else Change(() => Layout.Open(id));
+    }
+
+    private void SelectView(Action select)
+    {
+        select();
+        foreach (var (group, host) in _hosts)
+        {
+            var selected = group.Selected!;
+            if (!_views.TryGetValue(selected, out var body)) _views[selected] = body = CreateView(selected);
+            if (host.Child != body) host.Child = body;
+        }
+        PaintActive();
+        RefreshCommands();
+        LayoutChanged();
+        if (Layout.Active is { } id && _tabs.TryGetValue(id, out var selectedTab))
+        {
+            selectedTab.Focus();
+            selectedTab.BringIntoView();
+        }
     }
 
     private void CloseView(ViewId id)

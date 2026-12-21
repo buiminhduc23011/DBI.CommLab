@@ -11,6 +11,8 @@ public sealed record ViewId(string Kind, string Owner, string? TableId)
 {
     public static ViewId Watch(string profile, string table) => new("watch-table", profile, table);
     public static ViewId Broker(string broker) => new("mqtt-explorer", broker, null);
+    private static string Escape(string value) => value.Replace("%", "%25").Replace(":", "%3A");
+    [JsonIgnore] public string AutomationKey => TableId is null ? Escape(Owner) : Escape(Owner) + ":" + Escape(TableId);
 }
 
 public sealed class TabGroup
@@ -39,6 +41,8 @@ public sealed class WorkspaceLayout
     public double Fraction { get; set; } = .5;
     public double ExplorerWidth { get; set; } = 220;
     public double OutputHeight { get; set; } = 144;
+    public bool CustomExplorerWidth { get; set; }
+    public bool CustomOutputHeight { get; set; }
     public bool Dark { get; set; }
     public bool ShowExplorer { get; set; } = true;
     public bool ShowOutput { get; set; } = true;
@@ -48,6 +52,26 @@ public sealed class WorkspaceLayout
     [JsonIgnore] public IEnumerable<ViewId> All => Primary.Tabs.Concat(Secondary.Tabs);
     [JsonIgnore] internal string? Revision { get; set; }
     [JsonIgnore] internal string? DamagedRevision { get; set; }
+
+    // A snapshot contains view membership, never the underlying profile or any live controls.
+    internal WorkspaceLayout Snapshot()
+    {
+        var copy = (WorkspaceLayout)MemberwiseClone();
+        copy.Primary = new() { Tabs = [.. Primary.Tabs], Selected = Primary.Selected };
+        copy.Secondary = new() { Tabs = [.. Secondary.Tabs], Selected = Secondary.Selected };
+        return copy;
+    }
+
+    internal void CopyPanelsFrom(WorkspaceLayout current)
+    {
+        Dark = current.Dark;
+        ShowExplorer = current.ShowExplorer;
+        ShowOutput = current.ShowOutput;
+        ExplorerWidth = current.ExplorerWidth;
+        OutputHeight = current.OutputHeight;
+        CustomExplorerWidth = current.CustomExplorerWidth;
+        CustomOutputHeight = current.CustomOutputHeight;
+    }
 
     public static WorkspaceLayout Default(WorkspaceDocument data, string? preferred = null)
     {
@@ -133,7 +157,9 @@ public sealed class WorkspaceLayout
             throw new InvalidDataException("Invalid layout settings.");
         var unique = new HashSet<ViewId>();
         foreach (var id in All)
-            if (id is null || string.IsNullOrWhiteSpace(id.Kind) || string.IsNullOrWhiteSpace(id.Owner) || !unique.Add(id))
+            if (id is null || string.IsNullOrWhiteSpace(id.Kind) || string.IsNullOrWhiteSpace(id.Owner) ||
+                id.Kind == "watch-table" && string.IsNullOrWhiteSpace(id.TableId) ||
+                id.Kind == "mqtt-explorer" && id.TableId is not null || !unique.Add(id))
                 throw new InvalidDataException("Invalid or duplicate view.");
         foreach (var group in new[] { Primary, Secondary })
             if (group.Selected is null ? group.Tabs.Count != 0 : !group.Tabs.Contains(group.Selected))

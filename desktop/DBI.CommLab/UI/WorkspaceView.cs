@@ -12,7 +12,9 @@ namespace DBI.CommLab;
 public partial class MainWindow
 {
     private readonly Dictionary<ViewId, FrameworkElement> _views = [];
-    private readonly List<Decorator> _hosts = [];
+    private readonly Dictionary<TabGroup, Decorator> _hosts = [];
+    private readonly Dictionary<ViewId, Button> _explorerButtons = [];
+    private readonly Dictionary<TabGroup, List<(Button Button, string Key)>> _groupTools = [];
     private readonly Dictionary<ViewId, Button> _tabs = [];
     private bool Compact => ActualWidth < 1140;
 
@@ -21,8 +23,9 @@ public partial class MainWindow
         RefreshCommands();
         RenderExplorer();
         FitPanels();
-        foreach (var host in _hosts) host.Child = null;
+        foreach (var host in _hosts.Values) host.Child = null;
         _hosts.Clear();
+        _groupTools.Clear();
         _tabs.Clear();
         Panes.Children.Clear();
         Panes.ColumnDefinitions.Clear();
@@ -79,7 +82,8 @@ public partial class MainWindow
     {
         var width = Math.Clamp(Layout.ExplorerWidth, 154, Math.Max(154, (ActualWidth > 0 ? ActualWidth : Width) - 620));
         double height = Math.Clamp(Layout.OutputHeight, 78, Math.Max(78, (ActualHeight > 0 ? ActualHeight : Height) - 420));
-        if (Compact) { width = Math.Min(width, 184); height = Math.Min(height, 110); }
+        if (Compact && !Layout.CustomExplorerWidth) width = Math.Min(width, 184);
+        if (Compact && !Layout.CustomOutputHeight) height = Math.Min(height, 110);
         ExplorerWidth.MinWidth = Layout.ShowExplorer ? 154 : 0;
         ExplorerWidth.Width = new(Layout.ShowExplorer ? width : 0);
         ExplorerGrip.Width = new(Layout.ShowExplorer ? 4 : 0);
@@ -90,17 +94,30 @@ public partial class MainWindow
         Output.Visibility = Layout.ShowOutput ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void PanelResized(object sender, DragCompletedEventArgs args)
+    private void PanelResized(object sender, RoutedEventArgs args)
     {
         if (_session == null) return;
-        if (((GridSplitter)sender).ResizeDirection == GridResizeDirection.Columns) Layout.ExplorerWidth = ExplorerWidth.ActualWidth;
-        else Layout.OutputHeight = OutputHeight.ActualHeight;
+        if (args is KeyEventArgs key && key.Key is not (Key.Left or Key.Right or Key.Up or Key.Down)) return;
+        UpdateLayout();
+        if (((GridSplitter)sender).ResizeDirection == GridResizeDirection.Columns)
+        {
+            if (!Layout.ShowExplorer) return;
+            Layout.ExplorerWidth = ExplorerWidth.ActualWidth;
+            Layout.CustomExplorerWidth = true;
+        }
+        else
+        {
+            if (!Layout.ShowOutput) return;
+            Layout.OutputHeight = OutputHeight.ActualHeight;
+            Layout.CustomOutputHeight = true;
+        }
         LayoutChanged();
     }
 
     private void RenderExplorer()
     {
         ExplorerItems.Children.Clear();
+        _explorerButtons.Clear();
         ExplorerItems.Children.Add(new TextBlock { Text = "PLC profiles", Style = Controls.Style("Caption"), Margin = new Thickness(8, 5, 0, 5) });
         foreach (var p in _document!.Profiles)
         {
@@ -120,7 +137,8 @@ public partial class MainWindow
             foreach (var table in p.WatchTables)
             {
                 var id = ViewId.Watch(p.Id, table.Id);
-                var item = Action(table.Name, "Open:" + p.Id + ":" + table.Id, () => OpenView(id), "\uE80A");
+                var item = Action(table.Name, "Open:" + id.AutomationKey, () => OpenView(id), "\uE80A");
+                _explorerButtons.Add(id, item);
                 item.Margin = new Thickness(16, 0, 0, 0);
                 item.HorizontalContentAlignment = HorizontalAlignment.Left;
                 item.ToolTip = $"{p.Name} · {table.Name} · {table.Registers.Count} tags";
@@ -139,6 +157,7 @@ public partial class MainWindow
         row.SetResourceReference(Panel.BackgroundProperty, "Rail");
         var tools = new StackPanel { Orientation = Orientation.Horizontal };
         DockPanel.SetDock(tools, Dock.Right);
+        _groupTools[group] = [];
         if (TableOf(group.Selected) != null)
         {
             foreach (var key in new[] { "RenameTable", "DeleteTable" })
@@ -151,6 +170,7 @@ public partial class MainWindow
                 }, item.Icon, true);
                 button.Padding = new Thickness(6, 0, 6, 0);
                 tools.Children.Add(button);
+                _groupTools[group].Add((button, key));
             }
         }
         row.Children.Add(tools);
@@ -163,7 +183,7 @@ public partial class MainWindow
         {
             var tab = new StackPanel { Orientation = Orientation.Horizontal };
             var name = TableOf(id)?.Name ?? id.Owner;
-            var activate = Action(name, $"Tab:{id.Owner}:{id.TableId}", () => OpenView(id), "\uE80A");
+            var activate = Action(name, "Tab:" + id.AutomationKey, () => OpenView(id), "\uE80A");
             activate.ToolTip = $"{OwnerOf(id)?.Name} · {name}";
             activate.MaxWidth = 238;
             activate.Padding = new Thickness(8, 1, 4, 1);
@@ -182,7 +202,7 @@ public partial class MainWindow
             };
             activate.PreviewMouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle) { CloseView(id); e.Handled = true; } };
             _tabs[id] = activate;
-            var close = Action("Close " + name, $"Close:{id.Owner}:{id.TableId}", () => CloseView(id), "\uE711", true);
+            var close = Action("Close " + name, "Close:" + id.AutomationKey, () => CloseView(id), "\uE711", true);
             close.Padding = new Thickness(4, 1, 6, 1);
             tab.Children.Add(activate);
             tab.Children.Add(close);
@@ -202,7 +222,7 @@ public partial class MainWindow
         var host = new Border { Child = body, ClipToBounds = true };
         host.PreviewMouseDown += (_, _) => SetActive(group);
         host.GotKeyboardFocus += (_, _) => SetActive(group);
-        _hosts.Add(host);
+        _hosts.Add(group, host);
         container.Children.Add(host);
         return container;
     }
@@ -218,17 +238,16 @@ public partial class MainWindow
 
     private void PaintActive()
     {
-        foreach (Button button in ExplorerItems.Children.OfType<Button>())
-        {
-            var id = System.Windows.Automation.AutomationProperties.GetAutomationId(button);
-            if (id.StartsWith("Open:", StringComparison.Ordinal))
-                button.SetResourceReference(BackgroundProperty,
-                    id == $"Open:{Layout.Active?.Owner}:{Layout.Active?.TableId}" ? "Tint" : "Rail");
-        }
+        foreach (var (id, button) in _explorerButtons)
+            button.SetResourceReference(BackgroundProperty, id == Layout.Active ? "Tint" : "Rail");
+        foreach (var (group, buttons) in _groupTools)
+            foreach (var (button, key) in buttons)
+                button.Id(key + (group == Layout.Current ? "" : ":other"));
         foreach (var (id, tab) in _tabs)
         {
             var border = (Border)((StackPanel)tab.Parent).Parent;
             var selected = Layout.Primary.Selected == id || Layout.Secondary.Selected == id;
+            border.SetResourceReference(Border.BackgroundProperty, selected ? "Panel" : "Rail");
             border.SetResourceReference(Border.BorderBrushProperty, id == Layout.Active ? "Accent" : selected ? "Rule" : "Rail");
             tab.SetResourceReference(ForegroundProperty, id == Layout.Active ? "Accent" : "Ink");
             tab.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
@@ -283,6 +302,6 @@ public partial class MainWindow
             grid.Columns[5].MinWidth = 46;
         };
         panel.Children.Add(grid);
-        return new UserControl { Content = panel }.Id($"View:{id.Owner}:{id.TableId}", table.Name);
+        return new UserControl { Content = panel }.Id("View:" + id.AutomationKey, table.Name);
     }
 }

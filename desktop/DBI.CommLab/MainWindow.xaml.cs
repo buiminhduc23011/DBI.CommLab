@@ -58,10 +58,12 @@ public partial class MainWindow : Window
         {
             var decision = Decide();
             if (decision == Cancel || decision == Save && !await SaveDataAsync()) return;
-            if (decision == Discard) _layoutSave.Stop();
+            // PersistLayout uses the pre-edit tab snapshot until a successful document save.
+            if (decision == Discard) _session.MarkLayoutChanged();
         }
+        if (!FlushLayout() && !Dialog.Confirm(this, "Layout not saved",
+                "The last saved layout will be kept. Close anyway?\n\n" + StorageInfo.Text, "Close anyway")) return;
         IsEnabled = false;
-        FlushLayout();
         await System.Windows.Threading.Dispatcher.Yield();
         try { await _plc.DisposeAsync(); }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "PLC disconnect error"); }
@@ -96,16 +98,22 @@ public partial class MainWindow : Window
     private void LayoutChanged()
     {
         if (_session is null || _session.LayoutDamaged) return;
+        _session.MarkLayoutChanged();
         _layoutSave.Stop();
         _layoutSave.Start();
     }
 
-    private void FlushLayout()
+    private bool FlushLayout()
     {
-        if (!_layoutSave.IsEnabled) return;
         _layoutSave.Stop();
-        try { _session!.PersistLayout(); }
-        catch (Exception ex) { Notify($"Layout was not saved. {ex.Message}", true); }
+        if (_session?.LayoutPending != true) return true;
+        try { _session.PersistLayout(); return true; }
+        catch (Exception ex)
+        {
+            Notify($"Layout was not saved. Check the file and retry Save. {ex.Message}", true);
+            RefreshCommands();
+            return false;
+        }
     }
 
     private void Notify(string text, bool error = false)
@@ -129,7 +137,8 @@ public partial class MainWindow : Window
 
         Register("NewProfile", "New PLC", "\uE710", NewProfile);
         Register("NewTable", "New table", "\uE8A5", NewTable, () => _session?.ActiveProfile != null);
-        Register("Save", "Save", "\uE74E", async () => await SaveDataAsync(), () => _session!.Dirty || _document!.Revision != null);
+        Register("Save", "Save", "\uE74E", async () => await SaveDataAsync(),
+            () => _session!.Dirty || _document!.Revision != null || _session.LayoutPending);
         Register("RenameTable", "Rename table…", "\uE8AC", RenameTable, () => CurrentTable != null);
         Register("DeleteTable", "Delete table…", "\uE74D", DeleteTable, () => CurrentTable != null);
         Register("Explorer", "Explorer", "\uE8B7", () => { Layout.ShowExplorer = !Layout.ShowExplorer; FitPanels(); LayoutChanged(); });
@@ -138,6 +147,7 @@ public partial class MainWindow : Window
         Register("Reset", "Reset layout", "\uE777", () =>
         {
             _session!.ResetLayout();
+            _views.Clear();
             Notice.Visibility = Visibility.Collapsed;
             Render();
             Log("Workspace", "Reset layout.");
@@ -148,7 +158,7 @@ public partial class MainWindow : Window
         Register("Other", "Move to other group", "\uE8AB", () => Change(Layout.MoveToOtherGroup), () => Layout.IsSplit);
         Register("Earlier", "Move tab left", "\uE72B", () => Change(() => Layout.Move(-1)), () => Layout.Current.Tabs.Count > 1);
         Register("Later", "Move tab right", "\uE72A", () => Change(() => Layout.Move(1)), () => Layout.Current.Tabs.Count > 1);
-        Register("Next", "Next tab", "\uE76C", () => Change(() => Layout.Cycle(1)), () => Layout.All.Count() > 1);
+        Register("Next", "Next tab", "\uE76C", () => SelectView(() => Layout.Cycle(1)), () => Layout.All.Count() > 1);
         Register("CloseTab", "Close tab", "\uE711", () => CloseView(Layout.Active!), () => Layout.Active != null);
 
         FileMenu.Items.Insert(0, MenuFor("NewProfile"));
@@ -200,7 +210,7 @@ public partial class MainWindow : Window
         e.Handled = true;
         if (shortcut == "Previous")
         {
-            if (FinishEditing()) Change(() => Layout.Cycle(-1));
+            if (FinishEditing()) SelectView(() => Layout.Cycle(-1));
         }
         else _actions[shortcut].Execute(null);
     }

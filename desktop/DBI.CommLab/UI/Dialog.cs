@@ -33,8 +33,9 @@ internal sealed class Dialog : Window
         info.Id("DialogMessage");
         info.TextWrapping = TextWrapping.Wrap;
         info.Margin = new Thickness(0, 0, 0, 10);
-        DockPanel.SetDock(info, Dock.Top);
-        body.Children.Add(info);
+        var contents = new StackPanel();
+        contents.Children.Add(info);
+        contents.Children.Add(Fields);
         BodyButton(accept, "Accept", enterAccepts);
         if (secondary != null) BodyButton(secondary, "Discard");
         BodyButton("Cancel", "Cancel", !enterAccepts);
@@ -43,9 +44,8 @@ internal sealed class Dialog : Window
         _error.Id("DialogError");
         _error.TextWrapping = TextWrapping.Wrap;
         _error.Visibility = Visibility.Collapsed;
-        DockPanel.SetDock(_error, Dock.Bottom);
-        body.Children.Add(_error);
-        body.Children.Add(new ScrollViewer { Content = Fields, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        contents.Children.Add(_error);
+        body.Children.Add(new ScrollViewer { Content = contents, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         Content = body;
     }
 
@@ -60,6 +60,7 @@ internal sealed class Dialog : Window
                 {
                     _error.Text = message;
                     _error.Visibility = Visibility.Visible;
+                    _error.BringIntoView();
                     return;
                 }
                 Choice = id;

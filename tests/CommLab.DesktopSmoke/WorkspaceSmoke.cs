@@ -89,6 +89,28 @@ internal static class WorkspaceSmoke
         app.Wait(() => !app.Find("Activate:plc").Current.HasKeyboardFocus && app.FocusInsideWindow(), "F6 did not focus document");
         app.Key(0x75);
         app.Wait(() => app.Find("LogFilter").Current.HasKeyboardFocus, "F6 did not focus Output");
+        app.Invoke("RenameTable");
+        app.SetText("DialogInput", new string('X', 4000));
+        app.Invoke("Accept");
+        app.Invoke("DeleteTable");
+        app.Wait(() => app.Name("DialogMessage").Contains(new string('X', 4000)), "Confirmation lost part of name");
+        Require(app.Bounds("Accept").Height * 96 / app.Dpi > 24 && app.Bounds("Cancel").Height * 96 / app.Dpi > 24,
+            "Confirmation crowded out its own actions");
+        app.Invoke("Cancel");
+        app.Invoke("DeleteTable");
+        app.Invoke("Accept");
+        app.WaitGone("View:plc:drive");
+        Thread.Sleep(550);
+        Require(app.Process.CloseMainWindow(), "Discard close declined");
+        ((System.Windows.Automation.InvokePattern)app.Find("Discard").GetCurrentPattern(
+            System.Windows.Automation.InvokePattern.Pattern)).Invoke();
+        Require(app.Process.WaitForExit(10000) && app.Process.ExitCode == 0, "Discard exit");
+        app.Process.Dispose();
+        var previous = store.LoadLayout(store.Load());
+        Require(previous.Layout.IsSplit && previous.Layout.All.Count() == 2 && previous.Warning == null,
+            "Autosave persisted discarded deletion");
+        app.Open();
+        app.RequireSideBySide("View:plc:sensors", "View:plc:drive");
         app.Close();
 
         saved.Profiles[0].WatchTables.RemoveAt(1);
@@ -106,5 +128,6 @@ internal static class WorkspaceSmoke
         app.Close();
         Require(File.ReadAllText(path) == "{", "Overwrote corrupted layout");
         Console.WriteLine("Workspace IDs, cancel, close/reopen, both splits, missing view, corrupt layout, offline verified");
+        WorkspaceKeyboard.Run();
     }
 }

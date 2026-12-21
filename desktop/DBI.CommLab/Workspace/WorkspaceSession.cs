@@ -28,6 +28,8 @@ public sealed class WorkspaceSession
     public bool LayoutDamaged { get; private set; }
     public string? Warning { get; private set; }
     public bool Changing { get; private set; }
+    public bool LayoutPending { get; private set; }
+    private WorkspaceLayout? _beforeStructureEdit;
 
     public WorkspaceSession(WorkspaceStore store)
     {
@@ -40,23 +42,52 @@ public sealed class WorkspaceSession
     {
         await _store.SaveAsync(Document);
         Dirty = false;
+        if (_beforeStructureEdit != null) MarkLayoutChanged();
+        _beforeStructureEdit = null;
+    }
+
+    public void BeforeStructureEdit()
+    {
+        _beforeStructureEdit ??= Layout.Snapshot();
+        Dirty = true;
+    }
+
+    public void MarkLayoutChanged() => LayoutPending = !LayoutDamaged;
+
+    public void DiscardLayoutChanges()
+    {
+        if (_beforeStructureEdit == null) return;
+        _beforeStructureEdit.CopyPanelsFrom(Layout);
+        Layout = _beforeStructureEdit;
+        _beforeStructureEdit = null;
+        MarkLayoutChanged();
     }
 
     public void ResetLayout()
     {
         var fresh = WorkspaceLayout.Default(Document, Layout.ActiveProfileId);
-        fresh.Dark = Layout.Dark;
-        fresh.Revision = Layout.Revision;
-        fresh.DamagedRevision = Layout.DamagedRevision;
-        _store.SaveLayout(fresh, reset: LayoutDamaged);
+        var committed = _beforeStructureEdit == null ? fresh :
+            WorkspaceLayout.Default(_store.Load(), _beforeStructureEdit.ActiveProfileId);
+        committed.Dark = fresh.Dark = Layout.Dark;
+        committed.Revision = Layout.Revision;
+        committed.DamagedRevision = Layout.DamagedRevision;
+        _store.SaveLayout(committed, reset: LayoutDamaged);
+        fresh.Revision = committed.Revision;
+        if (_beforeStructureEdit != null) _beforeStructureEdit = committed;
         Layout = fresh;
         Warning = null;
         LayoutDamaged = false;
+        LayoutPending = false;
     }
 
     public void PersistLayout()
     {
-        if (!LayoutDamaged) _store.SaveLayout(Layout);
+        if (LayoutDamaged) return;
+        var committed = _beforeStructureEdit ?? Layout;
+        committed.CopyPanelsFrom(Layout);
+        _store.SaveLayout(committed);
+        Layout.Revision = committed.Revision;
+        LayoutPending = false;
     }
 
     // Await disconnection while the original profile, document and runtime still agree.
@@ -80,10 +111,12 @@ public sealed class WorkspaceSession
             if (!candidate.Profiles.Any(p => p.Id == id))
                 throw new InvalidOperationException("The selected profile has not been saved. Save changes before activating it.");
             await disconnect();
+            if (candidate != Document) DiscardLayoutChanges();
             Document = candidate;
             Dirty = false;
             Layout.ActiveProfileId = id;
             Layout.Reconcile(Document);
+            MarkLayoutChanged();
             return true;
         }
         finally { Changing = false; }

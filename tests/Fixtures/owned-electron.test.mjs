@@ -16,6 +16,13 @@ test('normal close, refusal and process tree timeout', async () => {
     await assert.rejects(runChild(process.execPath, ['-e', hang], { cwd: root, seconds: 2 }), /timed out/);
     const pid = Number(fs.readFileSync(path.join(root, 'child.pid'), 'utf8'));
     assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    const orphan = hang.replace('setInterval(() => {}, 60000)"], { windowsHide: true }',
+      'setTimeout(() => {}, 5000)"], { windowsHide: true, detached: true, stdio: "ignore" }')
+      .replace(';setInterval(() => {}, 60000)', ';setTimeout(() => process.exit(2), 500)');
+    await assert.rejects(runChild(process.execPath, ['-e', orphan], { cwd: root }), /exit 2/);
+    const earlyChild = Number(fs.readFileSync(path.join(root, 'child.pid'), 'utf8'));
+    assert.notEqual(earlyChild, pid);
+    assert.throws(() => process.kill(earlyChild, 0), { code: 'ESRCH' });
     assert.equal(fs.readdirSync(root).length, 1);
   } finally {
     await fs.promises.rm(root, { recursive: true });

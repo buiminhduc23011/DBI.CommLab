@@ -52,7 +52,7 @@ public sealed partial class WorkspaceStore(string root)
             if (IsImported)
             {
                 var receipt = VerifyBackup();
-                VerifyHash(Path.Combine(Current, "connections.db"), receipt.RestoredSha256);
+                VerifyStandalone(Path.Combine(Current, "connections.db"), receipt.RestoredSha256);
             }
             return document;
         }
@@ -78,12 +78,12 @@ public sealed partial class WorkspaceStore(string root)
                     RequireKeys(row, "id", "tagName", "address", "value", "dataType", "rwMode", "lastUpdate");
             }
         }
-        _ = LegacyProfileSnapshot.Decode(LegacyProfileSnapshot.V2, profiles.GetRawText());
+        LegacyProfileSnapshot.ValidateNative(document.Profiles);
         document.Revision = Digest(bytes);
         return document;
     }
 
-    private static void RequireKeys(JsonElement item, params string[] keys)
+    private static void RequireKeys(JsonElement item, params ReadOnlySpan<string> keys)
     {
         foreach (var key in keys)
             if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty(key, out var value) ||

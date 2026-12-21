@@ -11,6 +11,24 @@ public class RuntimeLifecycleTests
     private static readonly ReadItemRequest[] Items = [new("speed", "40001", "Int16"), new("run", "00001", "Bool")];
 
     [Fact]
+    public async Task SimulatorCloseDuringNextAcceptReleasesEveryListener()
+    {
+        for (int i = 0; i < 40; i++)
+        {
+            var simulator = new ModbusSimulator();
+            var port = simulator.Port;
+            try
+            {
+                using var socket = new System.Net.Sockets.TcpClient();
+                await socket.ConnectAsync(System.Net.IPAddress.Loopback, port);
+            }
+            finally { await simulator.DisposeAsync(); }
+            using var fresh = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, port);
+            fresh.Start();
+        }
+    }
+
+    [Fact]
     public async Task OfflineThenOneLoopbackConnectionAndExactlyOneWrite()
     {
         await using var server = new ModbusSimulator();

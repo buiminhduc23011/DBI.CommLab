@@ -67,11 +67,7 @@ public static class LegacyProfileSnapshot
                 NetworkNo = Integer(source, "networkNo"),
                 StationNo = Integer(source, "stationNo")
             };
-            if (profile.Port is < 1 or > 65535 || profile.PollIntervalMs < 200 ||
-                profile.Rack is < 0 or > 15 || profile.Slot is < 0 or > 31 ||
-                profile.StationId is < 0 or > 255 || profile.NetworkNo is < 0 or > 255 ||
-                profile.StationNo is < 0 or > 255)
-                throw new JsonException("Invalid PLC connection parameters.");
+            CheckSettings(profile);
             if (source.TryGetProperty("watchTables", out var tables))
             {
                 if (source.TryGetProperty("registers", out _)) throw new JsonException("Ambiguous register collections.");
@@ -101,6 +97,42 @@ public static class LegacyProfileSnapshot
         return result;
     }
 
+    private static void CheckSettings(PlcProfile profile)
+    {
+        if (!PlcProfile.Protocols.Contains(profile.Protocol) || profile.Port is < 1 or > 65535 || profile.PollIntervalMs < 200 ||
+            profile.Rack is < 0 or > 15 || profile.Slot is < 0 or > 31 ||
+            profile.StationId is < 0 or > 255 || profile.NetworkNo is < 0 or > 255 ||
+            profile.StationNo is < 0 or > 255)
+            throw new JsonException("Invalid PLC connection parameters.");
+    }
+
+    internal static void ValidateNative(IEnumerable<PlcProfile> source)
+    {
+        var profiles = new HashSet<string>();
+        foreach (var p in source)
+        {
+            CheckSettings(p);
+            if (!profiles.Add(p.Id) || string.IsNullOrWhiteSpace(p.Id) || string.IsNullOrWhiteSpace(p.Name) ||
+                string.IsNullOrWhiteSpace(p.Host)) throw new JsonException("Invalid PLC profile.");
+            var tables = new HashSet<string>();
+            foreach (var table in p.WatchTables)
+            {
+                if (!tables.Add(table.Id) || string.IsNullOrWhiteSpace(table.Id) || string.IsNullOrWhiteSpace(table.Name))
+                    throw new JsonException("Invalid watch table.");
+                var rows = new HashSet<string>();
+                foreach (var row in table.Registers)
+                {
+                    var address = row.Address.Trim();
+                    if (!rows.Add(row.Id) || string.IsNullOrWhiteSpace(row.Id) || string.IsNullOrWhiteSpace(row.TagName) ||
+                        string.IsNullOrWhiteSpace(row.LastUpdate) || address.Length == 0 ||
+                        !(char.IsAsciiLetter(address[0]) || p.Protocol == "Modbus TCP" && address.Length is 5 or 6 && address.All(char.IsAsciiDigit)) ||
+                        row.DataType is not ("Bool" or "Int16" or "UInt16" or "Int32" or "UInt32" or "Float") ||
+                        row.RwMode is not ("R" or "W")) throw new JsonException("Invalid watch row.");
+                }
+            }
+        }
+    }
+
     private static void CheckKeys(JsonElement item, params ReadOnlySpan<string> keys)
     {
         foreach (var property in item.EnumerateObject())
@@ -122,8 +154,8 @@ public static class LegacyProfileSnapshot
         {
             CheckKeys(row, "id", "tagName", "area", "address", "value", "dataType", "rwMode", "quality", "lastUpdate");
             if (v2) Require(row, "id", "value", "dataType", "rwMode");
-            var address = Address(row, protocol);
-            if (v2 && !row.TryGetProperty("area", out _) && Scalar(row, "address") != address)
+            var address = Address(row, protocol, v2);
+            if (v2 && Scalar(row, "address")?.Trim() != address)
                 throw new JsonException("Ambiguous v2 address. Preserve the source and verify its format.");
             var mode = (Optional(row, "rwMode") ?? "R").ToUpperInvariant();
             if (mode is not ("R" or "W")) throw new JsonException("Invalid R/W mode.");
@@ -151,7 +183,7 @@ public static class LegacyProfileSnapshot
         return result;
     }
 
-    private static string Address(JsonElement row, string protocol)
+    private static string Address(JsonElement row, string protocol, bool v2)
     {
         var text = Scalar(row, "address")?.Trim();
         if (string.IsNullOrEmpty(text)) throw new JsonException("Missing address.");
@@ -162,7 +194,12 @@ public static class LegacyProfileSnapshot
                 throw new JsonException("Invalid legacy address.");
             return text;
         }
-        if (protocol == "Modbus TCP" && area is null && text.Length is 5 or 6) return text;
+        if (protocol == "Modbus TCP" && text.Length is 5 or 6 && (v2 || area is null))
+        {
+            var actual = text[0] switch { '0' => "COIL", '1' => "DI", '3' => "IR", '4' => "HR", _ => null };
+            if (area != null && actual != area) throw new JsonException("Modbus area conflicts with v2 address.");
+            return text;
+        }
         if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var number))
             throw new JsonException("Invalid address number.");
         if (protocol != "Modbus TCP")

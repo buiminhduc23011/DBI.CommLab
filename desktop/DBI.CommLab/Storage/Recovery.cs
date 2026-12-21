@@ -35,10 +35,11 @@ public sealed partial class WorkspaceStore
                 throw new InvalidDataException("Import backup changed.");
             repair.Add(Workspace, (valid, current is null ? null : Digest(current)));
         }
+        var sidecars = receipt == null ? [] : Sidecars(db).ToArray();
         if (receipt != null)
         {
             var hash = File.Exists(db) ? FileDigest(db) : null;
-            if (hash != receipt.RestoredSha256)
+            if (hash != receipt.RestoredSha256 || sidecars.Length > 0)
             {
                 var valid = File.ReadAllBytes(Path.Combine(backup, "restored.db"));
                 if (Digest(valid) != receipt.RestoredSha256) throw new InvalidDataException("Database backup changed.");
@@ -52,6 +53,11 @@ public sealed partial class WorkspaceStore
         Directory.CreateDirectory(preserved);
         foreach (var file in Directory.EnumerateFiles(Current))
             CopyVerified(file, Path.Combine(preserved, Path.GetFileName(file)), FileDigest(file));
+        foreach (var sidecar in sidecars)
+        {
+            VerifyHash(sidecar, FileDigest(Path.Combine(preserved, Path.GetFileName(sidecar))));
+            File.Move(sidecar, Path.Combine(preserved, "detached-" + Path.GetFileName(sidecar)));
+        }
         foreach (var (file, (bytes, prior)) in repair)
         {
             var temp = Path.Combine(Current, Guid.NewGuid().ToString("N") + ".tmp");

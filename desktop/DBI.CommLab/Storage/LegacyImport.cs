@@ -37,8 +37,8 @@ public sealed partial class WorkspaceStore
                 throw new IOException("A native workspace already exists. Import requires a new workspace.");
             var existing = VerifyBackup();
             if (existing.ExportSha256 != Digest(bytes)) throw new IOException("A different package is already imported.");
-            VerifyHash(Path.Combine(Current, "connections.db"), existing.RestoredSha256);
-            _ = Load();
+            VerifyStandalone(Path.Combine(Current, "connections.db"), existing.RestoredSha256);
+            _ = ReadDocument(File.ReadAllBytes(Workspace));
             return new(existing.ProfileCount, existing.ConnectionCount, true);
         }
 
@@ -60,8 +60,7 @@ public sealed partial class WorkspaceStore
             var receiptBytes = JsonSerializer.SerializeToUtf8Bytes(receipt, Json);
             WriteNew(Path.Combine(stage, "receipt.json"), receiptBytes);
 
-            // Exercise the restore path before making any native workspace visible.
-            VerifyBackup(stage);
+            // Final verification follows the interruption boundary below.
             CopyVerified(consistent, Path.Combine(stage, "connections.db"), dbHash);
             WriteNew(Path.Combine(stage, "workspace.json"), workspaceBytes);
             var reloaded = ReadDocument(File.ReadAllBytes(Path.Combine(stage, "workspace.json")));
@@ -72,7 +71,7 @@ public sealed partial class WorkspaceStore
             VerifyHash(sourceDb, export.DatabaseSha256);
             VerifyWal(source, export.WalSha256);
             VerifyHash(Path.Combine(stage, "receipt.json"), Digest(receiptBytes));
-            VerifyHash(Path.Combine(stage, "connections.db"), receipt.RestoredSha256);
+            VerifyStandalone(Path.Combine(stage, "connections.db"), receipt.RestoredSha256);
             VerifyHash(Path.Combine(stage, "workspace.json"), receipt.SourceWorkspaceSha256);
             VerifyBackup(stage);
             Directory.Move(stage, Current);
@@ -108,7 +107,7 @@ public sealed partial class WorkspaceStore
         VerifyHash(Path.Combine(backup, DbName), receipt.DatabaseSha256);
         VerifyWal(backup, receipt.WalSha256);
         var restored = Path.Combine(backup, "restored.db");
-        VerifyHash(restored, receipt.RestoredSha256);
+        VerifyStandalone(restored, receipt.RestoredSha256);
         var original = Path.Combine(backup, "workspace.json");
         VerifyHash(original, receipt.SourceWorkspaceSha256);
         var initial = ReadDocument(File.ReadAllBytes(original));
@@ -123,10 +122,10 @@ public sealed partial class WorkspaceStore
     private static void CheckPreservedFields(JsonElement source, WorkspaceDocument initial)
     {
         // Check the actual source rows, independent of the decoder's synthesized defaults.
-        for (int i = 0; i < source.GetArrayLength(); i++)
+        int i = 0;
+        foreach (var from in source.EnumerateArray())
         {
-            var from = source[i];
-            var p = initial.Profiles[i];
+            var p = initial.Profiles[i++];
             Compare(from, "id", p.Id);
             Compare(from, "name", p.Name);
             Compare(from, "host", p.Host);
@@ -139,24 +138,26 @@ public sealed partial class WorkspaceStore
             var nested = from.TryGetProperty("watchTables", out var tables);
             if ((nested ? tables.GetArrayLength() : 1) != p.WatchTables.Count)
                 throw new InvalidDataException("Watch table count changed.");
-            for (int j = 0; j < p.WatchTables.Count; j++)
+            int j = 0;
+            IEnumerable<JsonElement> originals = nested ? tables.EnumerateArray() : [from];
+            foreach (var original in originals)
             {
-                var original = nested ? tables[j] : from;
-                var table = p.WatchTables[j];
+                var table = p.WatchTables[j++];
                 if (nested) { Compare(original, "id", table.Id); Compare(original, "name", table.Name); }
                 if (!original.TryGetProperty("registers", out var rows)) continue;
                 if (rows.GetArrayLength() != table.Registers.Count) throw new InvalidDataException("Register count changed.");
-                for (int r = 0; r < table.Registers.Count; r++)
+                int r = 0;
+                foreach (var fields in rows.EnumerateArray())
                 {
-                    var row = table.Registers[r];
-                    Compare(rows[r], "id", row.Id);
-                    Compare(rows[r], "tagName", row.TagName);
-                    Compare(rows[r], "lastUpdate", row.LastUpdate);
-                    Compare(rows[r], "value", row.Value);
-                    if (rows[r].TryGetProperty("rwMode", out var mode) && mode.GetString()?.ToUpperInvariant() != row.RwMode)
+                    var row = table.Registers[r++];
+                    Compare(fields, "id", row.Id);
+                    Compare(fields, "tagName", row.TagName);
+                    Compare(fields, "lastUpdate", row.LastUpdate);
+                    Compare(fields, "value", row.Value);
+                    if (fields.TryGetProperty("rwMode", out var mode) && mode.GetString()?.ToUpperInvariant() != row.RwMode)
                         throw new InvalidDataException("Register write access changed.");
-                    if (Text(rows[r].GetProperty("address")) is { Length: 5 or 6 } address &&
-                        p.Protocol == "Modbus TCP" && !rows[r].TryGetProperty("area", out _) && address != row.Address)
+                    if (Text(fields.GetProperty("address")).Trim() is { Length: 5 or 6 } address &&
+                        p.Protocol == "Modbus TCP" && (nested || !fields.TryGetProperty("area", out _)) && address != row.Address)
                         throw new InvalidDataException("Modbus address changed.");
                 }
             }
@@ -213,7 +214,10 @@ public sealed partial class WorkspaceStore
             {
                 var address = (string)row!["address"]!;
                 if (!address.All(char.IsAsciiDigit) || !int.TryParse(address, out var n)) continue;
-                var area = n switch
+                var area = address.Length == 6 ? address[0] switch
+                {
+                    '0' => "COIL", '1' => "DI", '3' => "IR", '4' => "HR", _ => null
+                } : n switch
                 {
                     >= 1 and <= 9999 => "COIL",
                     >= 10001 and <= 19999 => "DI",
@@ -225,6 +229,15 @@ public sealed partial class WorkspaceStore
             }
         }
         WriteNew(Path.Combine(stage, "profiles-v2-compatible.json"), JsonSerializer.SerializeToUtf8Bytes(data, Json));
+    }
+
+    private static IEnumerable<string> Sidecars(string db) =>
+        new[] { db + "-wal", db + "-shm", db + "-journal" }.Where(Path.Exists);
+
+    private static void VerifyStandalone(string path, string hash)
+    {
+        if (Sidecars(path).Any()) throw new InvalidDataException($"Unexpected SQLite sidecar for {Path.GetFileName(path)}.");
+        VerifyHash(path, hash);
     }
 
     private static void VerifyWal(string folder, string? hash)

@@ -468,6 +468,95 @@ public sealed class MigrationTests : IDisposable
         Assert.Equal("Updated", store.Load().Profiles[0].Name);
     }
 
+    [Theory]
+    [InlineData(" 00001 ", null, "00001")]
+    [InlineData(" 000001", null, "000001")]
+    [InlineData(" 00001 ", "COIL", "00001")]
+    [InlineData("000001", "COIL", "000001")]
+    [InlineData("00001", "HR", null)]
+    [InlineData("40001", "COIL", null)]
+    [InlineData("40001", "IR", null)]
+    public void CanonicalAreaAndPastedWhitespace(string address, string? area, string? expected)
+    {
+        SeedLegacy(DatabaseFile);
+        var hint = area == null ? "" : $",\"area\":\"{area}\"";
+        Export(V1, V2.Replace("\"00001\"", $"\"{address}\"{hint}"));
+        var store = new WorkspaceStore(Root);
+        if (expected is null)
+        {
+            Assert.Throws<JsonException>(() => store.Import(ExportFile));
+            Assert.False(Directory.Exists(Path.Combine(Root, "current")));
+            return;
+        }
+        store.Import(ExportFile);
+        Assert.Equal(expected, store.Load().Profiles.First().WatchTables.First().Registers.Single().Address);
+    }
+
+    [Theory]
+    [InlineData("connections.db", "-wal")]
+    [InlineData("connections.db", "-journal")]
+    [InlineData("backup/restored.db", "-wal")]
+    [InlineData("backup/restored.db", "-journal")]
+    public void RejectsInjectedSidecarsOnStandaloneDatabases(string file, string suffix)
+    {
+        SeedLegacy(DatabaseFile);
+        Export(V1, V2);
+        var store = new WorkspaceStore(Root);
+        var copy = Path.Combine(_temp.FullName, "other.db");
+        File.Copy(DatabaseFile, copy);
+        using var connection = Open(copy, true);
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "PRAGMA journal_mode=WAL; UPDATE connections SET name='Injected' WHERE id='qa'";
+        cmd.ExecuteNonQuery();
+        var snapshot = copy + ".wal.copy";
+        File.Copy(copy + "-wal", snapshot);
+        var payload = File.ReadAllBytes(snapshot);
+        Assert.Throws<InvalidDataException>(() => store.Import(ExportFile, () =>
+            File.WriteAllBytes(Path.Combine(Directory.GetDirectories(Root, ".incomplete-*").Single(), file + suffix), payload)));
+        Assert.False(Directory.Exists(Path.Combine(Root, "current")));
+        store.Import(ExportFile);
+        var sidecar = Path.Combine(Root, "current", file + suffix);
+        File.WriteAllBytes(sidecar, payload);
+        Assert.Throws<InvalidDataException>(() => store.Load());
+        Assert.Throws<InvalidDataException>(() => store.Import(ExportFile));
+        if (file == "connections.db")
+        {
+            var saved = store.Recover(RecoverySource.Import);
+            Assert.Equal(payload, File.ReadAllBytes(Path.Combine(saved, file + suffix)));
+            Assert.False(File.Exists(sidecar));
+            Assert.Equal(3, store.Load().Profiles.Count);
+            Assert.Equal("Bơm 1", Query(Path.Combine(Root, "current", file), "SELECT name FROM connections WHERE id='qa'"));
+        }
+        else
+        {
+            Assert.Throws<InvalidDataException>(() => store.Recover(RecoverySource.Import));
+            Assert.Throws<InvalidDataException>(() => store.RollbackCopy(_temp.FullName));
+            Assert.Equal(payload, File.ReadAllBytes(sidecar));
+        }
+    }
+
+    [Fact]
+    public void LargeSourceVerifiesAllRowsInOrder()
+    {
+        SeedLegacy(DatabaseFile);
+        var source = LegacyProfileSnapshot.Decode(LegacyProfileSnapshot.V2, V2);
+        var rows = source[0].WatchTables[0].Registers;
+        for (int i = 0; i < 8000; ++i) rows.Add(new()
+        {
+            Id = "R" + i, TagName = "Signal" + i, Address = $"{40001+i}", Value = i.ToString()
+        });
+        Export(null, JsonSerializer.Serialize(source, new JsonSerializerOptions(JsonSerializerDefaults.Web)
+            { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull }));
+        var store = new WorkspaceStore(Root);
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        store.Import(ExportFile);
+        Console.WriteLine($"8,001 rows import {timer.ElapsedMilliseconds}ms");
+        timer.Restart();
+        var tags = store.Load().Profiles[0].WatchTables[0].Registers;
+        Console.WriteLine($"8,001 rows verified load {timer.ElapsedMilliseconds}ms");
+        Assert.Equal(rows.Select(r => (r.Id, r.TagName, r.Address, r.Value)), tags.Select(r => (r.Id, r.TagName, r.Address, r.Value)));
+    }
+
     private static SqliteConnection Open(string path, bool write)
     {
         var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false,

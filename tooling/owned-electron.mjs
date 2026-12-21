@@ -1,5 +1,5 @@
-import { spawn, spawnSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+import { spawn } from 'node:child_process';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 // Allow the desktop smoke's 20s startup, 20s renderer check and a 10s clean shutdown.
@@ -9,24 +9,18 @@ export function runChild(file, args, { cwd, env = process.env, seconds = Number(
     throw Error('Invalid COMMLAB_ELECTRON_SECONDS.');
   if (process.platform !== 'win32') throw Error('Expected Windows x64.');
   const start = performance.now();
-  const child = spawn(file, args, { cwd, env, windowsHide: true, stdio: 'inherit' });
+  // Quote each Windows argument including trailing backslashes, without invoking a command shell.
+  const quote = input => '"' + input.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1') + '"';
+  const job = JSON.stringify({ file, cwd, command: [file, ...args].map(quote).join(' '), milliseconds: seconds * 1000 });
+  const supervisor = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const child = spawn(supervisor, ['-NoProfile', '-NonInteractive', '-File',
+    fileURLToPath(new URL('./Invoke-OwnedProcess.ps1', import.meta.url))],
+    { cwd, env: { ...env, COMMLAB_OWNED_PROCESS: job }, windowsHide: true, stdio: 'inherit' });
   return new Promise((resolve, reject) => {
-    let timeout;
-    const deadline = setTimeout(() => {
-      if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
-      timeout = Error('Owned process timed out after ' + seconds + ' seconds.');
-      const result = spawnSync(path.join(process.env.SystemRoot, 'System32', 'taskkill.exe'),
-        ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-      if (result.status !== 0) {
-        child.kill();
-        timeout = Error('Owned process timed out. Verify shutdown of its children before retrying.');
-      }
-    }, seconds * 1000);
-    child.on('error', error => { clearTimeout(deadline); reject(error); });
+    child.on('error', reject);
     child.on('close', code => {
-      clearTimeout(deadline);
       console.log('Owned helper elapsed', Math.round(performance.now() - start), 'ms');
-      if (timeout) reject(timeout);
+      if (code === 124) reject(Error('Owned process timed out after ' + seconds + ' seconds.'));
       else if (code !== 0) reject(Error('Owned process exit ' + code));
       else resolve();
     });

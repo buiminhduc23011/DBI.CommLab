@@ -95,8 +95,12 @@ public sealed class ModbusSimulator : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _stop.CancelAsync();
-        _listener.Stop();
-        await _server;
-        _stop.Dispose();
+        // AcceptTcpClientAsync observes cancellation. Do not free its handle mid-AcceptEx.
+        try { await _server; }
+        finally
+        {
+            _listener.Stop();
+            _stop.Dispose();
+        }
     }
 }

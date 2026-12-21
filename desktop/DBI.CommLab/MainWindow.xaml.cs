@@ -29,7 +29,12 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         DataContext = this;
-        ReloadWorkspace();
+        IsEnabled = false;
+        Loaded += async (_, _) =>
+        {
+            await ReloadWorkspaceAsync();
+            IsEnabled = true;
+        };
         Closing += async (_, args) =>
         {
             if (_closed) return;
@@ -46,11 +51,11 @@ public partial class MainWindow : Window
 
     private static string ProductVersion => typeof(App).Assembly.GetName().Version!.ToString(3);
 
-    private void ReloadWorkspace()
+    private async Task ReloadWorkspaceAsync()
     {
         try
         {
-            _document = _store.Load();
+            _document = await Task.Run(_store.Load);
             StorageInfo.Text = $"{_document.Profiles.Count} PLC profiles · Offline";
         }
         catch (Exception error)
@@ -69,7 +74,7 @@ public partial class MainWindow : Window
         await StorageOperationAsync(async () =>
         {
             var result = await Task.Run(() => _store.Import(file));
-            ReloadWorkspace();
+            await ReloadWorkspaceAsync();
             if (_document is null) throw new InvalidOperationException(StorageInfo.Text);
             return $"{(result.AlreadyImported ? "Already imported" : "Imported")} · {result.ProfileCount} PLC profiles · {result.ConnectionCount} SQLite connections · Offline";
         });
@@ -98,7 +103,7 @@ public partial class MainWindow : Window
         await StorageOperationAsync(async () =>
         {
             var path = await Task.Run(() => _store.Recover(source));
-            ReloadWorkspace();
+            await ReloadWorkspaceAsync();
             if (_document is null) throw new InvalidOperationException(StorageInfo.Text);
             return $"Recovered offline. Original files preserved at {path}.";
         });

@@ -188,6 +188,167 @@ public sealed class MigrationTests : IDisposable
     }
 
     [Fact]
+    public void DamagedV2IsNotRepairedByLegacyDefaults()
+    {
+        SeedLegacy(DatabaseFile);
+        foreach (var broken in new[] {
+            V2.Replace("watchTables", "watchtables"), V2.Replace("rwMode", "readWrite"),
+            V2.Replace("\"id\":\"001\",", ""), V2.Replace("\"id\":\"a\",", ""),
+            V2.Replace("\"id\":\"b\",", ""), V2.Replace("\"value\":\"1450\",", ""),
+            V2.Replace("\"rwMode\":\"R\"", "\"rwMode2\":\"R\""),
+            V2.Replace("\"stationId\":7", "\"stationId\":999"), V2.Replace("\"networkNo\":2", "\"networkNo\":256"),
+            V2.Replace("\"stationNo\":12", "\"stationNo\":-1"), V2.Replace("\"rack\":1", "\"rack\":16"),
+            V2.Replace("\"slot\":3", "\"slot\":32"), V2.Replace("850", "199"),
+            V2.Replace("stationId", "stationID"), V2.Replace("\"dataType\":\"Int16\",", "")
+        })
+        {
+            Export(V1, broken);
+            var original = File.ReadAllBytes(ExportFile);
+            Assert.Throws<JsonException>(() => new WorkspaceStore(Root).Import(ExportFile));
+            Assert.Equal(original, File.ReadAllBytes(ExportFile));
+            Assert.False(Directory.Exists(Path.Combine(Root, "current")));
+        }
+        Export(V1, V2.Replace("\"stationId\":7", "\"stationId\":255").Replace("\"rack\":1", "\"rack\":0")
+            .Replace("\"slot\":3", "\"slot\":31").Replace("\"networkNo\":2", "\"networkNo\":255")
+            .Replace("\"stationNo\":12", "\"stationNo\":0").Replace("850", "200"));
+        Assert.Equal(3, new WorkspaceStore(Root).Import(ExportFile).ProfileCount);
+    }
+
+    [Theory]
+    [InlineData("endpoint_json='{'")]
+    [InlineData("endpoint_json='null'")]
+    [InlineData("endpoint_json='[]'")]
+    [InlineData("name='   '")]
+    [InlineData("driver_key=''")]
+    [InlineData("status=''")]
+    public void RejectsUnreadableSqliteRowEvenIfIntegrityCheckPasses(string corruption)
+    {
+        SeedLegacy(DatabaseFile);
+        Query(DatabaseFile, $"UPDATE connections SET {corruption} WHERE id='qa'", true);
+        Export(null, V2);
+        var before = Hash(DatabaseFile);
+        var error = Assert.Throws<InvalidDataException>(() => new WorkspaceStore(Root).Import(ExportFile));
+        Assert.Contains("qa", error.Message);
+        Assert.Equal(before, Hash(DatabaseFile));
+        Assert.False(Directory.Exists(Path.Combine(Root, "current")));
+    }
+
+    [Theory]
+    [InlineData("backup/commtest.json")]
+    [InlineData("connections.db")]
+    [InlineData("backup/plc-test-studio.db")]
+    [InlineData("workspace.json")]
+    [InlineData("receipt.json")]
+    public void StageIsVerifiedAfterLastInterruptionPoint(string destination)
+    {
+        SeedLegacy(DatabaseFile);
+        Export(null, V2);
+        var store = new WorkspaceStore(Root);
+        Assert.ThrowsAny<Exception>(() => store.Import(ExportFile, () =>
+        {
+            var stage = Directory.GetDirectories(Root, ".incomplete-*").Single();
+            File.AppendAllText(Path.Combine(stage, destination), " ");
+        }));
+        Assert.False(Directory.Exists(Path.Combine(Root, "current")));
+        Assert.False(store.Import(ExportFile).AlreadyImported);
+    }
+
+    [Fact]
+    public void CleanTruncatedJournalIsNotAPendingTransaction()
+    {
+        SeedLegacy(DatabaseFile);
+        Query(DatabaseFile, "PRAGMA journal_mode=TRUNCATE; UPDATE connections SET name='ok' WHERE id='qa'", true);
+        var journal = DatabaseFile + "-journal";
+        Assert.Equal(0, new FileInfo(journal).Length);
+        Export(null, V2);
+        var store = new WorkspaceStore(Root);
+        Assert.Throws<InvalidDataException>(() => store.Import(ExportFile, () => File.WriteAllText(journal, "hot")));
+        Assert.Throws<InvalidDataException>(() => store.Import(ExportFile));
+        File.WriteAllBytes(journal, []);
+        Assert.False(store.Import(ExportFile).AlreadyImported);
+        Assert.Equal(0, new FileInfo(journal).Length);
+    }
+
+    [Theory]
+    [InlineData("profileCount", 3)]
+    [InlineData("connectionCount", 2)]
+    public void ReceiptCountMismatchBlocksRetryAndRollback(string field, int count)
+    {
+        SeedLegacy(DatabaseFile);
+        Export(null, V2);
+        var store = new WorkspaceStore(Root);
+        store.Import(ExportFile);
+        var path = Path.Combine(Root, "current", "receipt.json");
+        var receipt = File.ReadAllText(path);
+        File.WriteAllText(path, receipt.Replace($"\"{field}\": {count}", $"\"{field}\": 5"));
+        Assert.Throws<InvalidDataException>(() => store.Import(ExportFile));
+        Assert.Throws<InvalidDataException>(() => store.RollbackCopy(_temp.FullName));
+    }
+
+    [Fact]
+    public void LoadDetectsMissingImportedDatabaseAndReceipt()
+    {
+        SeedLegacy(DatabaseFile);
+        Export(null, V2);
+        var store = new WorkspaceStore(Root);
+        store.Import(ExportFile);
+        File.Delete(Path.Combine(Root, "current", "connections.db"));
+        Assert.ThrowsAny<IOException>(() => store.Load());
+        File.Delete(Path.Combine(Root, "current", "receipt.json"));
+        Assert.ThrowsAny<IOException>(() => store.Load());
+    }
+
+    [Fact]
+    public void ExplicitRecoveryPreservesDamagedFileAndUnrelatedNativeEdits()
+    {
+        SeedLegacy(DatabaseFile);
+        Export(V1, V2);
+        var store = new WorkspaceStore(Root);
+        store.Import(ExportFile);
+        var workspace = store.Load();
+        workspace.Profiles[1].Name = "Post-migration edit";
+        store.Save(workspace);
+        var current = Path.Combine(Root, "current");
+        var db = Path.Combine(current, "connections.db");
+        File.WriteAllText(db, "broken");
+        Assert.Throws<InvalidDataException>(() => store.Load());
+        var saved = store.Recover(RecoverySource.Import);
+        Assert.Equal("broken", File.ReadAllText(Path.Combine(saved, "connections.db")));
+        Assert.Equal("Post-migration edit", store.Load().Profiles[1].Name);
+        Assert.Equal("Bơm 1", Query(db, "SELECT name FROM connections WHERE id='qa'"));
+        var doc = Path.Combine(current, "workspace.json");
+        File.WriteAllText(doc, "{");
+        var second = store.Recover(RecoverySource.Import);
+        Assert.Equal("{", File.ReadAllText(Path.Combine(second, "workspace.json")));
+        Assert.Equal("Siemens", store.Load().Profiles[1].Name);
+        Assert.Throws<InvalidOperationException>(() => store.Recover(RecoverySource.Import));
+    }
+
+    [Fact]
+    public void ExplicitPreviousRecoveryRejectsInvalidBackupThenRestoresLastReadableRevision()
+    {
+        var store = new WorkspaceStore(Root);
+        var workspace = store.Load();
+        workspace.Profiles.AddRange(LegacyProfileSnapshot.Decode(LegacyProfileSnapshot.V2, V2));
+        store.Save(workspace);
+        workspace.Profiles[0].Name = "Second";
+        store.Save(workspace);
+        var current = Path.Combine(Root, "current");
+        var doc = Path.Combine(current, "workspace.json");
+        var previous = Path.Combine(current, "workspace.previous.json");
+        var before = File.ReadAllBytes(previous);
+        File.WriteAllText(doc, "broken");
+        File.WriteAllText(previous, "{");
+        Assert.ThrowsAny<Exception>(() => store.Recover(RecoverySource.Previous));
+        Assert.Equal("broken", File.ReadAllText(doc));
+        File.WriteAllBytes(previous, before);
+        var copy = store.Recover(RecoverySource.Previous);
+        Assert.Equal("broken", File.ReadAllText(Path.Combine(copy, "workspace.json")));
+        Assert.Equal("Bơm ђ", store.Load().Profiles[0].Name);
+        Assert.Equal(before, File.ReadAllBytes(previous));
+    }
+
+    [Fact]
     public void RetryDoesNotReportSuccessIfNativeDatabaseWasDamagedButRollbackStillWorks()
     {
         SeedLegacy(DatabaseFile);

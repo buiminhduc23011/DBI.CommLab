@@ -11,6 +11,8 @@
             <MenuItem Header="_File">
                 <MenuItem Header="_Import CommTest…" Click="ImportClick" AutomationProperties.AutomationId="ImportLegacy"/>
                 <MenuItem Header="Export _rollback copy…" Click="RollbackClick" AutomationProperties.AutomationId="Rollback"/>
+                <MenuItem Header="Recover _previous save…" Click="RecoverClick" Tag="Previous" AutomationProperties.AutomationId="RecoverPrevious"/>
+                <MenuItem Header="Recover import _backup…" Click="RecoverClick" Tag="Import" AutomationProperties.AutomationId="RecoverImport"/>
             </MenuItem>
             <MenuItem Header="_Help">
                 <MenuItem Header="_About DBI.CommLab" Click="AboutClick"/>

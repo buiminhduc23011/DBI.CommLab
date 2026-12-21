@@ -15,7 +15,7 @@ public sealed partial class WorkspaceStore
     private sealed record Export(int SchemaVersion, string Origin, string? V1, string? V2,
         string DatabaseSha256, string? WalSha256);
     private sealed record Receipt(string ExportSha256, string DatabaseSha256, string? WalSha256,
-        string RestoredSha256, int ProfileCount, int ConnectionCount);
+        string RestoredSha256, string SourceWorkspaceSha256, int ProfileCount, int ConnectionCount);
 
     public ImportResult Import(string exportPath, Action? beforeCommit = null)
     {
@@ -38,8 +38,8 @@ public sealed partial class WorkspaceStore
             var existing = VerifyBackup();
             if (existing.ExportSha256 != Digest(bytes)) throw new IOException("A different package is already imported.");
             VerifyHash(Path.Combine(Current, "connections.db"), existing.RestoredSha256);
-            var saved = Load();
-            return new(saved.Profiles.Count, existing.ConnectionCount, true);
+            _ = Load();
+            return new(existing.ProfileCount, existing.ConnectionCount, true);
         }
 
         string stage = NewStaging(Root);
@@ -54,9 +54,11 @@ public sealed partial class WorkspaceStore
             var consistent = Path.Combine(backup, "restored.db");
             int connections = RestoreDatabase(backup, consistent);
             var dbHash = FileDigest(consistent);
+            WriteNew(Path.Combine(backup, "workspace.json"), workspaceBytes);
             var receipt = new Receipt(Digest(bytes), export.DatabaseSha256, export.WalSha256,
-                dbHash, profiles.Count, connections);
-            WriteNew(Path.Combine(stage, "receipt.json"), JsonSerializer.SerializeToUtf8Bytes(receipt, Json));
+                dbHash, Digest(workspaceBytes), profiles.Count, connections);
+            var receiptBytes = JsonSerializer.SerializeToUtf8Bytes(receipt, Json);
+            WriteNew(Path.Combine(stage, "receipt.json"), receiptBytes);
 
             // Exercise the restore path before making any native workspace visible.
             VerifyBackup(stage);
@@ -69,6 +71,10 @@ public sealed partial class WorkspaceStore
             VerifyHash(exportPath, receipt.ExportSha256);
             VerifyHash(sourceDb, export.DatabaseSha256);
             VerifyWal(source, export.WalSha256);
+            VerifyHash(Path.Combine(stage, "receipt.json"), Digest(receiptBytes));
+            VerifyHash(Path.Combine(stage, "connections.db"), receipt.RestoredSha256);
+            VerifyHash(Path.Combine(stage, "workspace.json"), receipt.SourceWorkspaceSha256);
+            VerifyBackup(stage);
             Directory.Move(stage, Current);
             return new(profiles.Count, connections, false);
         }
@@ -101,8 +107,67 @@ public sealed partial class WorkspaceStore
             throw new InvalidDataException("Backup manifest mismatch.");
         VerifyHash(Path.Combine(backup, DbName), receipt.DatabaseSha256);
         VerifyWal(backup, receipt.WalSha256);
-        VerifyHash(Path.Combine(backup, "restored.db"), receipt.RestoredSha256);
+        var restored = Path.Combine(backup, "restored.db");
+        VerifyHash(restored, receipt.RestoredSha256);
+        var original = Path.Combine(backup, "workspace.json");
+        VerifyHash(original, receipt.SourceWorkspaceSha256);
+        var initial = ReadDocument(File.ReadAllBytes(original));
+        using var source = JsonDocument.Parse(package.V2 ?? package.V1!);
+        if (receipt.ProfileCount != source.RootElement.GetArrayLength() || initial.Profiles.Count != receipt.ProfileCount ||
+            receipt.ConnectionCount != VerifiedConnectionCount(restored))
+            throw new InvalidDataException("Migration receipt counts do not match the verified sources.");
+        CheckPreservedFields(source.RootElement, initial);
         return receipt;
+    }
+
+    private static void CheckPreservedFields(JsonElement source, WorkspaceDocument initial)
+    {
+        // Check the actual source rows, independent of the decoder's synthesized defaults.
+        for (int i = 0; i < source.GetArrayLength(); i++)
+        {
+            var from = source[i];
+            var p = initial.Profiles[i];
+            Compare(from, "id", p.Id);
+            Compare(from, "name", p.Name);
+            Compare(from, "host", p.Host);
+            Compare(from, "protocol", p.Protocol);
+            foreach (var (key, value) in new (string, int?)[] {
+                ("port", p.Port), ("pollIntervalMs", p.PollIntervalMs), ("rack", p.Rack), ("slot", p.Slot),
+                ("stationId", p.StationId), ("networkNo", p.NetworkNo), ("stationNo", p.StationNo) })
+                if (from.TryGetProperty(key, out var field) && (!int.TryParse(field.ToString(), out var n) || n != value))
+                    throw new InvalidDataException("PLC setting changed during import.");
+            var nested = from.TryGetProperty("watchTables", out var tables);
+            if ((nested ? tables.GetArrayLength() : 1) != p.WatchTables.Count)
+                throw new InvalidDataException("Watch table count changed.");
+            for (int j = 0; j < p.WatchTables.Count; j++)
+            {
+                var original = nested ? tables[j] : from;
+                var table = p.WatchTables[j];
+                if (nested) { Compare(original, "id", table.Id); Compare(original, "name", table.Name); }
+                if (!original.TryGetProperty("registers", out var rows)) continue;
+                if (rows.GetArrayLength() != table.Registers.Count) throw new InvalidDataException("Register count changed.");
+                for (int r = 0; r < table.Registers.Count; r++)
+                {
+                    var row = table.Registers[r];
+                    Compare(rows[r], "id", row.Id);
+                    Compare(rows[r], "tagName", row.TagName);
+                    Compare(rows[r], "lastUpdate", row.LastUpdate);
+                    Compare(rows[r], "value", row.Value);
+                    if (rows[r].TryGetProperty("rwMode", out var mode) && mode.GetString()?.ToUpperInvariant() != row.RwMode)
+                        throw new InvalidDataException("Register write access changed.");
+                    if (Text(rows[r].GetProperty("address")) is { Length: 5 or 6 } address &&
+                        p.Protocol == "Modbus TCP" && !rows[r].TryGetProperty("area", out _) && address != row.Address)
+                        throw new InvalidDataException("Modbus address changed.");
+                }
+            }
+        }
+
+        static string Text(JsonElement value) => value.ValueKind == JsonValueKind.String ? value.GetString()! : value.GetRawText();
+        static void Compare(JsonElement element, string key, string expected)
+        {
+            if (element.TryGetProperty(key, out var field) && Text(field) != expected)
+                throw new InvalidDataException($"Source field {key} changed during import.");
+        }
     }
 
     public string RollbackCopy(string parent)
@@ -167,7 +232,8 @@ public sealed partial class WorkspaceStore
         string wal = Path.Combine(folder, WalName);
         if (hash is not null) VerifyHash(wal, hash);
         else if (Path.Exists(wal)) throw new InvalidDataException("Unexpected WAL beside database.");
-        if (Path.Exists(Path.Combine(folder, DbName + "-journal")))
+        var journal = Path.Combine(folder, DbName + "-journal");
+        if (Path.Exists(journal) && new FileInfo(journal).Length != 0)
             throw new InvalidDataException("Pending SQLite journal. Recover a separate copy before exporting.");
     }
 

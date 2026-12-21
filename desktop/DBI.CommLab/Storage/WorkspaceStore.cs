@@ -46,7 +46,16 @@ public sealed partial class WorkspaceStore(string root)
 
     public WorkspaceDocument Load()
     {
-        try { return ReadDocument(File.ReadAllBytes(Workspace)); }
+        try
+        {
+            var document = ReadDocument(File.ReadAllBytes(Workspace));
+            if (IsImported)
+            {
+                var receipt = VerifyBackup();
+                VerifyHash(Path.Combine(Current, "connections.db"), receipt.RestoredSha256);
+            }
+            return document;
+        }
         catch (DirectoryNotFoundException) when (!Path.Exists(Current)) { return new(); }
     }
 

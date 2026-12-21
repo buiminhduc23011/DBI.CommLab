@@ -20,7 +20,7 @@ public static class LegacyProfileSnapshot
         var document = Parse(key, json);
         try
         {
-            _ = Profiles(document.RootElement);
+            _ = Profiles(document.RootElement, key == V2);
             return document;
         }
         catch
@@ -33,7 +33,7 @@ public static class LegacyProfileSnapshot
     public static List<PlcProfile> Decode(string key, string json)
     {
         using var document = Parse(key, json);
-        return Profiles(document.RootElement);
+        return Profiles(document.RootElement, key == V2);
     }
 
     private static JsonDocument Parse(string key, string json)
@@ -42,12 +42,15 @@ public static class LegacyProfileSnapshot
         return JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
     }
 
-    private static List<PlcProfile> Profiles(JsonElement array)
+    private static List<PlcProfile> Profiles(JsonElement array, bool v2)
     {
         var result = new List<PlcProfile>();
         var ids = new HashSet<string>();
         foreach (var source in Entries(array, "profiles"))
         {
+            CheckKeys(source, "id", "name", "protocol", "host", "port", "pollIntervalMs", "stationId",
+                "rack", "slot", "networkNo", "stationNo", "watchTables", "registers");
+            if (v2) Require(source, "id", "watchTables");
             var protocol = Required(source, "protocol");
             if (!PlcProfile.Protocols.Contains(protocol)) throw new JsonException("Unknown PLC protocol.");
             var profile = new PlcProfile
@@ -64,26 +67,33 @@ public static class LegacyProfileSnapshot
                 NetworkNo = Integer(source, "networkNo"),
                 StationNo = Integer(source, "stationNo")
             };
-            if (profile.Port is < 1 or > 65535 || profile.PollIntervalMs <= 0)
-                throw new JsonException("Invalid port or polling interval.");
+            if (profile.Port is < 1 or > 65535 || profile.PollIntervalMs < 200 ||
+                profile.Rack is < 0 or > 15 || profile.Slot is < 0 or > 31 ||
+                profile.StationId is < 0 or > 255 || profile.NetworkNo is < 0 or > 255 ||
+                profile.StationNo is < 0 or > 255)
+                throw new JsonException("Invalid PLC connection parameters.");
             if (source.TryGetProperty("watchTables", out var tables))
             {
                 if (source.TryGetProperty("registers", out _)) throw new JsonException("Ambiguous register collections.");
                 var tableIds = new HashSet<string>();
                 foreach (var table in Entries(tables, "watchTables"))
+                {
+                    CheckKeys(table, "id", "name", "registers");
+                    if (v2) Require(table, "id", "name");
                     profile.WatchTables.Add(new WatchTable
                     {
                         Id = Id(table, tableIds),
                         Name = Optional(table, "name") ?? "Watch Table",
-                        Registers = Registers(table, protocol)
+                        Registers = Registers(table, protocol, v2)
                     });
+                }
             }
             else
             {
                 // Early CommTest profiles may contain only the connection settings.
                 profile.WatchTables.Add(new WatchTable
                 {
-                    Registers = source.TryGetProperty("registers", out _) ? Registers(source, protocol) : []
+                    Registers = source.TryGetProperty("registers", out _) ? Registers(source, protocol, false) : []
                 });
             }
             result.Add(profile);
@@ -91,14 +101,30 @@ public static class LegacyProfileSnapshot
         return result;
     }
 
-    private static List<Register> Registers(JsonElement parent, string protocol)
+    private static void CheckKeys(JsonElement item, params ReadOnlySpan<string> keys)
+    {
+        foreach (var property in item.EnumerateObject())
+            if (!keys.Contains(property.Name)) throw new JsonException("Unexpected field in PLC data. Review the source version.");
+    }
+
+    private static void Require(JsonElement item, params ReadOnlySpan<string> keys)
+    {
+        foreach (var key in keys)
+            if (!item.TryGetProperty(key, out _)) throw new JsonException($"Missing legacy field {key}.");
+    }
+
+    private static List<Register> Registers(JsonElement parent, string protocol, bool v2)
     {
         if (!parent.TryGetProperty("registers", out var rows)) throw new JsonException("Missing registers.");
         var result = new List<Register>();
         var ids = new HashSet<string>();
         foreach (var row in Entries(rows, "registers"))
         {
+            CheckKeys(row, "id", "tagName", "area", "address", "value", "dataType", "rwMode", "quality", "lastUpdate");
+            if (v2) Require(row, "id", "value", "dataType", "rwMode");
             var address = Address(row, protocol);
+            if (v2 && !row.TryGetProperty("area", out _) && Scalar(row, "address") != address)
+                throw new JsonException("Ambiguous v2 address. Preserve the source and verify its format.");
             var mode = (Optional(row, "rwMode") ?? "R").ToUpperInvariant();
             if (mode is not ("R" or "W")) throw new JsonException("Invalid R/W mode.");
             var type = Optional(row, "dataType")?.ToLowerInvariant() switch

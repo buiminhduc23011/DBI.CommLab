@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 
 namespace DBI.CommLab.Storage;
@@ -126,9 +127,9 @@ public sealed partial class WorkspaceStore
     private static int CompareRows(SqliteConnection a, SqliteConnection b)
     {
         Compare("SELECT id, version, applied_at FROM schema_migrations ORDER BY id");
-        return Compare("SELECT id, name, protocol, driver_key, endpoint_json, status, created_at, updated_at FROM connections ORDER BY id");
+        return Compare("SELECT id, name, protocol, driver_key, endpoint_json, status, created_at, updated_at FROM connections ORDER BY id", true);
 
-        int Compare(string sql)
+        int Compare(string sql, bool connections = false)
         {
             using var ca = a.CreateCommand();
             using var cb = b.CreateCommand();
@@ -138,6 +139,7 @@ public sealed partial class WorkspaceStore
             int n = 0;
             while (ar.Read())
             {
+                if (connections) ValidateConnection(ar, n + 1);
                 if (!br.Read()) throw new InvalidDataException("Incomplete SQLite backup.");
                 for (int i = 0; i < ar.FieldCount; i++)
                     if (!Equals(ar.GetValue(i), br.GetValue(i))) throw new InvalidDataException("SQLite row mismatch.");
@@ -146,5 +148,29 @@ public sealed partial class WorkspaceStore
             if (br.Read()) throw new InvalidDataException("Unexpected SQLite records in backup.");
             return n;
         }
+    }
+
+    private static void ValidateConnection(SqliteDataReader reader, int number)
+    {
+        var id = reader.GetValue(0) as string;
+        string label = string.IsNullOrWhiteSpace(id) ? $"row {number}" : id;
+        for (int i = 0; i < reader.FieldCount; i++)
+            if (string.IsNullOrWhiteSpace(reader.GetValue(i) as string))
+                throw new InvalidDataException($"Invalid {reader.GetName(i)} in connection {label}.");
+        try
+        {
+            using var endpoint = JsonDocument.Parse(reader.GetString(4), new JsonDocumentOptions { AllowDuplicateProperties = false });
+            if (endpoint.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException();
+        }
+        catch (JsonException) { throw new InvalidDataException($"Invalid endpoint JSON in connection {label}."); }
+    }
+
+    private static int VerifiedConnectionCount(string path)
+    {
+        using var db = OpenDb(path, SqliteOpenMode.ReadOnly);
+        CheckIntegrity(db);
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM connections";
+        return Convert.ToInt32(cmd.ExecuteScalar());
     }
 }

@@ -34,8 +34,9 @@ if (first.AlreadyImported || !store.Import(source).AlreadyImported || first.Conn
 var profiles = store.Load().Profiles;
 var tags = profiles.Single().WatchTables.Single().Registers;
 if (JsonSerializer.Serialize(profiles) != JsonSerializer.Serialize(expected) ||
-    tags.Count != 2 || tags[0].Address != "00001" || tags[1].Address != "40001" ||
-    tags[0].TagName != "Motor_Run" || tags[1].TagName != "Line_Speed" || tags.Any(t => t.Quality != "N/A"))
+    tags.Count != 2 || tags[0].Address != "00017" || tags[1].Address != "40082" ||
+    tags[0].TagName != "Van_Thử_17" || tags[1].TagName != "Torque_QA_82" ||
+    tags[0].Value != "1" || tags[1].Value != "3721" || tags.Any(t => t.Quality != "N/A"))
     throw new InvalidDataException("Imported rows differ.");
 var rollback = store.RollbackCopy(root);
 using var connection = new SqliteConnection(new SqliteConnectionStringBuilder

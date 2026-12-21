@@ -88,6 +88,22 @@ public partial class MainWindow : Window
         });
     }
 
+    private async void RecoverClick(object sender, RoutedEventArgs e)
+    {
+        if (_storageBusy || _document != null || _plc.State != Runtime.PlcState.Offline) return;
+        var source = Enum.Parse<RecoverySource>((string)((MenuItem)sender).Tag);
+        var label = source == RecoverySource.Import ? "the verified import" : "the previous save";
+        if (MessageBox.Show(this, $"Repair unreadable data from {label}? A separate copy of the current files will be preserved. Any damaged imported database will be recovered from the verified backup.",
+            "Recover offline", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+        await StorageOperationAsync(async () =>
+        {
+            var path = await Task.Run(() => _store.Recover(source));
+            ReloadWorkspace();
+            if (_document is null) throw new InvalidOperationException(StorageInfo.Text);
+            return $"Recovered offline. Original files preserved at {path}.";
+        });
+    }
+
     private async Task StorageOperationAsync(Func<Task<string>> operation)
     {
         _storageBusy = true;

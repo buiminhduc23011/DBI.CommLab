@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { runChild } from './owned-electron.mjs';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -38,8 +38,13 @@ function copyClosedFolder(from, to) {
   } else throw Error('Unexpected object in profile copy.');
 }
 
+function pendingJournal() {
+  const journal = fs.statSync(db + '-journal', { throwIfNoEntry: false });
+  return journal && (!journal.isFile() || journal.size > 0);
+}
+
 async function readExport() {
-  if (fs.existsSync(destination) || fs.existsSync(db + '-journal'))
+  if (fs.existsSync(destination) || pendingJournal())
     throw Error('Expected a new output directory and a clean, closed database copy.');
   const parent = fs.realpathSync(path.dirname(destination));
   if (parent === source || parent.startsWith(source + path.sep))
@@ -50,9 +55,8 @@ async function readExport() {
   copyClosedFolder(storage, path.join(profile, 'Local Storage'));
   const env = { ...process.env, COMMLAB_EXPORT_TEMP: work };
   delete env.ELECTRON_RUN_AS_NODE;
-  const result = spawnSync(app, [fileURLToPath(new URL('./legacy-read.cjs', import.meta.url)),
-    '--user-data-dir=' + profile, '--disable-background-networking'], { cwd: work, env, windowsHide: true, stdio: 'inherit' });
-  if (result.error || result.status !== 0) throw result.error ?? Error('Chromium extraction failed.');
+  await runChild(app, [fileURLToPath(new URL('./legacy-read.cjs', import.meta.url)),
+    '--user-data-dir=' + profile, '--disable-background-networking'], { cwd: work, env });
   const keys = JSON.parse(fs.readFileSync(path.join(work, 'keys.json'), 'utf8'));
   for (const key of [keys.v1, keys.v2]) {
     if (key === null) continue;
@@ -81,7 +85,7 @@ const stage = fs.mkdtempSync(path.join(parent, '.incomplete-export-'));
     const databaseSha256 = verifiedCopy('');
     const walSha256 = fs.existsSync(db + '-wal') ? verifiedCopy('-wal') : null;
     if (hash(db) !== databaseSha256 || fs.existsSync(db + '-wal') !== (walSha256 !== null) ||
-        (walSha256 && hash(db + '-wal') !== walSha256) || fs.existsSync(db + '-journal'))
+        (walSha256 && hash(db + '-wal') !== walSha256) || pendingJournal())
       throw Error('Database changed during export. Stop CommTest and retry on a fresh copy.');
     const exported = JSON.stringify({ schemaVersion: 1, ...keys, databaseSha256, walSha256 });
     fs.writeFileSync(path.join(stage, 'commtest.json'), exported, { flag: 'wx' });

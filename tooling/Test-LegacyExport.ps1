@@ -30,23 +30,20 @@ try {
     if ($LASTEXITCODE) { throw 'Legacy SQLite fixture failed' }
     $renderer = Join-Path $repo 'tests/Fixtures/legacy-renderer.cjs'
     function Invoke-FixtureRenderer([string]$Mode) {
-        $options = @('"' + $renderer + '" ' + $Mode + ' --user-data-dir="' + (Join-Path $fixture 'isolated') + '" --disable-background-networking')
-        $child = Start-Process -FilePath $electron -ArgumentList $options -WorkingDirectory $fixture -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput (Join-Path $fixture "$Mode.out") -RedirectStandardError (Join-Path $fixture "$Mode.err")
-        Get-Content -LiteralPath (Join-Path $fixture "$Mode.out")
-        if ($child.ExitCode) {
-            Get-Content -LiteralPath (Join-Path $fixture "$Mode.err")
-            throw 'Legacy fixture renderer failed'
-        }
+        node tooling/owned-electron.mjs $electron $renderer $Mode
+        if ($LASTEXITCODE) { throw "Legacy fixture renderer failed $Mode" }
     }
     Invoke-FixtureRenderer '--seed'
     $export = Join-Path $fixture 'export'
     $database = Join-Path $fixture 'db/plc-test-studio.db'
+    New-Item -ItemType File -Path ($database + '-journal') -Force | Out-Null
     $oldHash = (Get-FileHash -LiteralPath $database).Hash
     node tooling/legacy-export.mjs --electron $electron --user-data (Join-Path $fixture 'first-chromium') --database $database --out $export
     if ($LASTEXITCODE) { throw 'One-time export failed' }
     dotnet run --project $smoke -c Release --no-build -- verify $fixture
     if ($LASTEXITCODE) { throw 'Native import or retry failed' }
     Invoke-FixtureRenderer '--verify-rollback'
+    Invoke-FixtureRenderer '--negative-control'
     if ((Get-FileHash -LiteralPath $database).Hash -ne $oldHash) { throw 'Original DB changed' }
     Write-Output 'PASS 1.x tag renderer and MigrationRunner fixture. Installed upgrade is untested.'
 }

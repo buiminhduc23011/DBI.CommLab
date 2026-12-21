@@ -188,6 +188,47 @@ public sealed class MigrationTests : IDisposable
     }
 
     [Fact]
+    public void RetryDoesNotReportSuccessIfNativeDatabaseWasDamagedButRollbackStillWorks()
+    {
+        SeedLegacy(DatabaseFile);
+        Export(V1, V2);
+        var store = new WorkspaceStore(Root);
+        store.Import(ExportFile);
+        var db = Path.Combine(Root, "current", "connections.db");
+        File.AppendAllText(db, "damage");
+        Assert.Throws<InvalidDataException>(() => store.Import(ExportFile));
+        var copy = store.RollbackCopy(_temp.FullName);
+        Assert.Equal("Bơm 1", Query(Path.Combine(copy, "restored.db"), "SELECT name FROM connections WHERE id='qa'"));
+    }
+
+    [Fact]
+    public void SaltCorruptionOnLastWalFrameMustNotDropLatestCommit()
+    {
+        var active = Path.Combine(_temp.FullName, "active.db");
+        SeedLegacy(active);
+        using var connection = Open(active, true);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            PRAGMA journal_mode=WAL;
+            UPDATE connections SET name='Previous' WHERE id='qa';
+            UPDATE connections SET name='Latest' WHERE id='qa';
+            """;
+        command.ExecuteNonQuery();
+        File.Copy(active, DatabaseFile);
+        var walPath = DatabaseFile + "-wal";
+        File.Copy(active + "-wal", walPath);
+        var bytes = File.ReadAllBytes(walPath);
+        int page = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(8));
+        Assert.True(bytes.Length >= 32 + (page + 24) * 2);
+        bytes[bytes.Length - page - 16] ^= 1;
+        File.WriteAllBytes(walPath, bytes);
+        Export(null, V2);
+        Assert.Throws<InvalidDataException>(() => new WorkspaceStore(Root).Import(ExportFile));
+        Assert.Equal(bytes, File.ReadAllBytes(walPath));
+        Assert.False(Directory.Exists(Path.Combine(Root, "current")));
+    }
+
+    [Fact]
     public void CommittedWalIsIncludedAndRawFilesRemainByteIdentical()
     {
         SeedLegacy(DatabaseFile);

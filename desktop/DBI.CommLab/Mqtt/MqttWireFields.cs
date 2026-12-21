@@ -52,10 +52,19 @@ internal static class MqttWireFields
             while (properties.Remaining > 0)
             {
                 int key = properties.Length();
-                // Topic alias maximum advertised by this client is 0. No inbound aliases are legal.
-                if (key is > 0x2a or 0x23) throw Invalid();
+                // No topic aliases, enhanced authentication or subscription IDs
+                // are requested by this client. Accept only properties for this packet.
+                bool allowed = type switch
+                {
+                    2 => key is 0x11 or 0x12 or 0x13 or 0x1a or 0x1c or 0x1f or 0x21 or 0x22 or
+                        0x24 or 0x25 or 0x26 or 0x27 or 0x28 or 0x29 or 0x2a,
+                    3 => key is 0x01 or 0x02 or 0x03 or 0x08 or 0x09 or 0x26,
+                    14 => key is 0x1c or 0x1f or 0x26,
+                    _ => key is 0x1f or 0x26
+                };
+                if (!allowed) throw Invalid();
                 ulong mask = 1UL << key;
-                if ((seen & mask) != 0 && key is not (0x26 or 0x0b)) throw Invalid();
+                if ((seen & mask) != 0 && key != 0x26) throw Invalid();
                 seen |= mask;
                 switch (key)
                 {
@@ -65,14 +74,11 @@ internal static class MqttWireFields
                     case 0x02 or 0x11:
                         properties.Take(4);
                         break;
-                    case 0x03 or 0x12 or 0x15 or 0x1a or 0x1c or 0x1f:
+                    case 0x03 or 0x12 or 0x1a or 0x1c or 0x1f:
                         properties.Text();
                         break;
                     case 0x08: properties.Text(topic: true); break;
-                    case 0x09 or 0x16: properties.Take(properties.Short()); break;
-                    case 0x0b:
-                        if (type != 3 || properties.Length() == 0) throw Invalid();
-                        break;
+                    case 0x09: properties.Take(properties.Short()); break;
                     case 0x13 or 0x22: properties.Take(2); break;
                     case 0x21:
                         if (properties.Short() == 0) throw Invalid();
@@ -90,16 +96,31 @@ internal static class MqttWireFields
         }
     }
 
+    public static bool HeaderAllowed(byte flags, int length, bool v5, bool negotiated)
+    {
+        // Evaluate even for zero length packets, before any body allocation.
+        if (!negotiated) return flags == 0x20 && (v5 ? length >= 3 : length == 2);
+        return flags switch
+        {
+            0xd0 => length == 0,
+            0xe0 => v5,
+            0x40 or 0x50 or 0x62 or 0x70 => v5 ? length >= 2 : length == 2,
+            0x90 => v5 ? length >= 4 : length == 3,
+            0xb0 => v5 ? length >= 4 : length == 2,
+            _ => (flags >> 4) == 3 && (flags & 6) != 6 && (flags & 14) != 8 && length >= 3
+        };
+    }
+
     public static void Validate(byte header, byte[] body, bool v5)
     {
         int type = header >> 4;
         var data = new Fields(body);
-        if (type != 3 && (header & 15) != (type == 6 ? 2 : 0)) throw Invalid();
         switch (type)
         {
             case 2: // CONNACK
                 if (data.Byte() != 0) throw Invalid(); // This client always requests a clean session.
-                data.Take(1);
+                int connect = data.Byte();
+                if (v5 ? !Enum.IsDefined((MQTTnet.Protocol.MqttConnectReasonCode)connect) : connect > 5) throw Invalid();
                 if (v5) data.Properties(type);
                 break;
             case 3: // PUBLISH
@@ -129,7 +150,12 @@ internal static class MqttWireFields
                 }
                 else if (v5 && data.Byte() is not (0 or 0x11 or 0x80 or 0x83 or 0x87 or 0x8f or 0x91)) throw Invalid();
                 break;
-            default: return;
+            case 14: // DISCONNECT with nonzero remaining length
+                int disconnect = data.Byte();
+                if (disconnect == 4 || !Enum.IsDefined((MQTTnet.Protocol.MqttDisconnectReasonCode)disconnect)) throw Invalid();
+                if (data.Remaining > 0) data.Properties(type);
+                break;
+            default: throw Invalid();
         }
         if (data.Remaining != 0) throw Invalid();
     }

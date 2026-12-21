@@ -48,6 +48,7 @@ public sealed partial class MqttSession : IAsyncDisposable
     private bool _disposed, _hasCredentials;
     private long _generation, _attempts, _sent, _sentBytes, _wireGaps;
     private MqttResult _last = Offline;
+    private IReadOnlyList<SubscriptionRestore> _restoration = [];
     private IncomingStats _incoming;
 
     public MqttInbox Inbox { get; } = new();
@@ -62,6 +63,7 @@ public sealed partial class MqttSession : IAsyncDisposable
         }
     }
     public IReadOnlyList<ActiveSubscription> Active { get { lock (_gate) return _active.Values.ToArray(); } }
+    public IReadOnlyList<SubscriptionRestore> Restoration { get { lock (_gate) return _restoration; } }
     public IncomingStats Incoming { get { lock (_gate) return _link?.Adapter.Budget.Snapshot ?? _incoming; } }
     internal bool HasCredentials { get { lock (_gate) return _hasCredentials; } }
 
@@ -262,11 +264,13 @@ public sealed partial class MqttSession : IAsyncDisposable
         {
             token.ThrowIfCancellationRequested();
             _generation = link.Generation;
+            _restoration = [];
             Inbox.Begin(_generation);
             restore = _desired.Values.ToArray();
         }
 
         MqttResult status = Ready;
+        var results = new List<SubscriptionRestore>(restore.Length);
         foreach (var item in restore)
         {
             if (link.Lost.Task.IsCompleted) return await link.Lost.Task.ConfigureAwait(false);
@@ -278,7 +282,8 @@ public sealed partial class MqttSession : IAsyncDisposable
                 lock (_gate) _desired.Remove(item.Filter);
                 ack = new(MqttCode.PacketTooLarge, $"Filter exceeds the new broker limit · {item.Filter}");
             }
-            if (!ack.Success) status = ack;
+            results.Add(new(link.Generation, item.Filter, ack));
+            if (!ack.Success && status.Success) status = ack;
         }
 
         lock (_gate)
@@ -286,6 +291,7 @@ public sealed partial class MqttSession : IAsyncDisposable
             token.ThrowIfCancellationRequested();
             if (client.IsConnected && !link.Lost.Task.IsCompleted)
             {
+                _restoration = results.AsReadOnly();
                 _state = MqttState.Connected;
                 _last = status;
                 first.TrySetResult(Ready);

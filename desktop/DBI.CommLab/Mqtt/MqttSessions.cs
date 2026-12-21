@@ -27,6 +27,7 @@ public sealed record MqttResult(MqttCode Code, string Message, int? Granted = nu
 }
 
 public sealed record ActiveSubscription(string Filter, int Requested, int Granted);
+public sealed record SubscriptionRestore(long Generation, string Filter, MqttResult Result);
 public sealed record MqttStatus(MqttState State, long Generation, long Attempts, long Sent, long SentBytes,
     long WireGaps, MqttResult Last, bool Busy);
 

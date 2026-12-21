@@ -21,6 +21,8 @@ Ví dụ sự kiện do fixture tạo ra, đã lược bỏ nội dung.
 
 Với 5.0, `$share/<group>/<filter>` có nghĩa đăng ký theo nhóm khi broker hỗ trợ. Với 3.1.1, đầu `$share/` là phần bình thường của filter. Khi broker giảm giới hạn gói, filter không còn vừa sẽ bị bỏ khỏi phiên đang chạy với thông báo. Những filter còn phù hợp vẫn được khôi phục. QoS 2 chỉ đưa một bản vào history cho mỗi packet ID đang chờ PUBREL. Sau PUBREL, ID đó dùng lại được kể cả với cùng payload. Nếu broker đã chấp nhận ở PUBREC nhưng mất ID ở PUBCOMP, kết quả gửi chưa rõ và kết nối lỗi dừng lại.
 
+Ứng dụng chỉ dùng phương thức đăng nhập thông thường. Nếu broker trả về AUTH hoặc thuộc tính xác thực nâng cao chưa yêu cầu, ứng dụng đóng phiên và báo lỗi giao thức. Kết quả đăng ký lại được giữ riêng theo từng filter trong thế hệ mới nhất, kể cả trường hợp nhiều filter thất bại.
+
 ## Hiệu chuẩn và đo lại
 
 Dùng `dotnet run --project tests/CommLab.MqttBench -c Release -- --calibrate` để đo client, hai broker loopback, bộ nhận chậm, kích thước payload tăng dần và số lượng topic. Tiếp theo chạy `--pilot` rồi `--full` trên luồng phiên thật. Kết quả JSON trong `artifacts/measurements` bao gồm cả điều kiện chạy. Đo bộ nhớ của tiến trình benchmark gồm broker và client. Phép đo ứng dụng desktop riêng nằm trong kiểm chứng gói cài.
@@ -41,6 +43,8 @@ Các ngưỡng dữ liệu tính theo từng phiên. Chi phí sự kiện tính 
 Trong JSON, `displayMs = -1` giữ cursor đến cuối lượt. Các giá trị dương là chu kỳ đọc thử. `missing` là phần reader bỏ lỡ. `stats.Evicted` còn gồm dữ liệu đã được đọc trước khi loại. `maxDrainMs` đo thời gian lấy một batch và cập nhật history trong tiến trình đo. `p95Ms` tính từ lúc bắt đầu gửi đến khi reader lấy bản tin còn giữ được, có cả thời gian chờ. Tốc độ gửi thật có thể chậm hơn chu kỳ yêu cầu vì bộ định thời của hệ điều hành. Giao diện WPF được đo riêng.
 
 Lượt đầy đủ 07:51 UTC ngày 21/12/2026, hai broker chạy đồng thời và mỗi bên có cùng tải. 2.048 gói 1 KiB trên 1.024 topic với reader 50 ms có 0 gap, p95 262,18–264,16 ms. Khi dừng reader, 16.384 gói 1 KiB trên 4.096 topic làm mất đúng 14.336 gói và 14.680.064 byte payload ở mỗi bên. 128 gói 512 KiB mất 113, giữ đủ 15 gói trong ngân sách kể cả metadata. Cả 80 gói 512 KiB + 1 B chỉ giữ metadata. Thời gian xử lý batch lớn nhất 3,73 ms. Peak working set của cả fixture là 289.685.504 byte. Đây là số đo pipeline không có WPF.
+
+Mốc 07:51 ghi lại kết quả lần đo đầu. Mỗi lần chạy tạo lại JSON với thời điểm UTC và số đo mới trên máy chạy. Đối chiếu trường `time` khi đọc p95 và working set. Các chỉ số thời gian và bộ nhớ có thể khác giữa các lần chạy.
 
 ## Kiểm thử độc lập
 

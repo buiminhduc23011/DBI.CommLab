@@ -63,6 +63,29 @@ public sealed class MqttProtocolExchangeTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task AllRestorationResultsSurviveTheNextCommand()
+    {
+        var stream = await Open();
+        string[] filters = ["alpha-long-topic", "BETA-long-topic", "lost", "b"];
+        foreach (var filter in filters) await Subscribe(stream, filter);
+        stream.Close();
+        var next = await Accept("20080000052700000010");
+        var denied = await Packet(next, 0x82, Ct);
+        Assert.Equal("lost", Encoding.UTF8.GetString(denied[5..^1]));
+        await next.WriteAsync(new byte[] { 0x90, 4, denied[0], denied[1], 0, 0x87 }, Ct);
+        await Subscribe(next, "b", auto: true);
+        await Wait(() => _session.Status.State == MqttState.Connected, Ct);
+        await Subscribe(next, "c");
+        var results = _session.Restoration;
+        Assert.Equal(filters, results.Select(r => r.Filter));
+        Assert.Equal([MqttCode.PacketTooLarge, MqttCode.PacketTooLarge, MqttCode.SubscriptionDenied,
+            MqttCode.Subscribed], results.Select(r => r.Result.Code));
+        Assert.Contains("NotAuthorized", results[2].Result.Message);
+        Assert.All(results, r => Assert.Equal(_session.Status.Generation, r.Generation));
+        Assert.Equal(["b", "c"], _session.Active.Select(x => x.Filter));
+    }
+
+    [Fact]
     public async Task ReducedPacketLimitOnReconnectSkipsOnlyImpossibleFilter()
     {
         var stream = await Open();
@@ -250,6 +273,10 @@ public sealed class MqttProtocolExchangeTests : IAsyncDisposable
     }
 
     [Theory]
+    [InlineData("2009000006150003414243")]
+    [InlineData("2008000005160002CAFE")]
+    [InlineData("2006000003240000")]
+    [InlineData("2003000001")]
     [InlineData("20080000052700000000")]
     [InlineData("2006000003210000")]
     [InlineData("2009000006210001210001")]
@@ -278,5 +305,41 @@ public sealed class MqttProtocolExchangeTests : IAsyncDisposable
         await Wait(() => _session.Status.State != MqttState.Connected, Ct);
         Assert.Equal(MqttState.Faulted, _session.Status.State);
         Assert.Equal(1, _session.Status.Attempts);
+    }
+
+    [Theory]
+    [InlineData("D100")]
+    [InlineData("D00100")]
+    [InlineData("E100")]
+    [InlineData("E10100")]
+    [InlineData("F000")]
+    [InlineData("F0020000")]
+    [InlineData("C000")]
+    [InlineData("2003000000")]
+    public async Task InvalidControlFramesStopRetry(string frame)
+    {
+        var stream = await Open();
+        await stream.WriteAsync(Convert.FromHexString(frame + "E000"), Ct);
+        await Wait(() => _session.Status.State != MqttState.Connected, Ct);
+        Assert.Equal(MqttState.Faulted, _session.Status.State);
+        Assert.Equal(MqttCode.ProtocolError, _session.Status.Last.Code);
+        Assert.Equal(1, _session.Status.Attempts);
+    }
+
+    [Fact]
+    public async Task ValidControlAndTwoDifferentPropertyLists()
+    {
+        _session = new MqttSession(Profile("5.0"));
+        var opening = _session.ConnectAsync(Ct);
+        var stream = await Accept("200D00000A26000000002600000000");
+        Assert.True((await opening).Success);
+        await stream.WriteAsync(Convert.FromHexString("D000"), Ct);
+        await Subscribe(stream, "a");
+        await stream.WriteAsync(Convert.FromHexString("30080001610403000141"), Ct);
+        await Wait(() => _session.Inbox.Stats.Received > 0, Ct);
+        await stream.WriteAsync(Convert.FromHexString("E000"), Ct);
+        await Wait(() => _session.Status.State != MqttState.Connected, Ct);
+        Assert.Equal(MqttState.Reconnecting, _session.Status.State);
+        Assert.Equal(MqttCode.ConnectionLost, _session.Status.Last.Code);
     }
 }

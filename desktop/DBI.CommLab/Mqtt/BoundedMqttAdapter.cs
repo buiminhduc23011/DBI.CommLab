@@ -99,6 +99,7 @@ internal sealed class BoundedMqttAdapter : IMqttClientAdapterFactory
         private byte _flags;
         private int _header, _length, _left;
         private bool _publish;
+        private bool _negotiated;
 
         public X509Certificate2 ClientCertificate => inner.ClientCertificate;
         public EndPoint RemoteEndPoint => inner.RemoteEndPoint;
@@ -157,7 +158,6 @@ internal sealed class BoundedMqttAdapter : IMqttClientAdapterFactory
                 {
                     _flags = b;
                     _publish = (b >> 4) == 3;
-                    if (_publish && ((b & 6) == 6 || (b & 14) == 8)) throw Invalid();
                     _length = 0;
                     _header = 1;
                     continue;
@@ -175,15 +175,15 @@ internal sealed class BoundedMqttAdapter : IMqttClientAdapterFactory
                     owner.TooLarge = true;
                     throw new InvalidDataException("MQTT packet exceeds receive limit.");
                 }
-                if (_header > 2 && b == 0 || _publish && _length < 3 || i != offset + read - 1) throw Invalid();
-                if (_length == 0 && b == 0 && (_flags >> 4) is not (13 or 14 or 15)) throw Invalid();
+                if (_header > 2 && b == 0 || i != offset + read - 1 ||
+                    !MqttWireFields.HeaderAllowed(_flags, _length, v5, _negotiated)) throw Invalid();
+                _negotiated = true;
                 _left = _length;
                 _header = 0;
                 if (_publish) await owner.Budget.AdmitAsync(size, token).ConfigureAwait(false);
             }
             return read;
         }
-
     }
 
     // MQTTnet 5.1.0.1559 normally proceeds to PUBREL even on a negative PUBREC.

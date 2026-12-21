@@ -36,8 +36,7 @@ public partial class MainWindow : Window
         _layoutSave.Tick += (_, _) => FlushLayout();
         PreviewKeyDown += HandleShortcut;
         Closing += BeforeClose;
-        Shell.SizeChanged += (_, _) => { if (_session != null) FitPanels(); };
-        Body.SizeChanged += (_, e) => { if (_session != null && e.HeightChanged) FitPanels(); };
+        Viewport.SizeChanged += (_, _) => { if (_session != null) FitPanels(); };
         IsEnabled = false;
         Loaded += async (_, _) =>
         {

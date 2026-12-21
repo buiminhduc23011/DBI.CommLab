@@ -198,6 +198,31 @@ internal static class WorkspaceKeyboard
         window.UpdateLayout();
         Require(body.TranslatePoint(new(), shell).X + body.ActualWidth <= shell.ActualWidth + 1 &&
             body.RowDefinitions[0].ActualHeight >= 249 && body.ActualWidth >= 554, "Panels overflow");
+        window.Width = 1280;
+        window.Height = 800;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        for (int i = 0; i < 26; i++)
+        {
+            Shortcut(window, Key.Right, control: false, target: horizontal);
+            Shortcut(window, Key.Up, control: false, target: vertical);
+        }
+        window.UpdateLayout();
+        double largeWidth = shell.ColumnDefinitions[0].ActualWidth;
+        double largeHeight = body.RowDefinitions[2].ActualHeight;
+        Require(largeWidth > 550 && largeHeight > 300, "Could not apply large panel preferences");
+        window.Width = 1024;
+        window.Height = 640;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        window.UpdateLayout();
+        var client = (FrameworkElement)window.Content;
+        var edge = body.TranslatePoint(new(body.ActualWidth, body.RowDefinitions.Sum(r => r.ActualHeight)), client);
+        Require(edge.X <= client.ActualWidth + 1 && edge.Y <= client.ActualHeight + 1,
+            $"Shrunk viewport lost panel bounds {edge} against client {client.RenderSize}");
+        window.Width = 1280;
+        window.Height = 800;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Require(Math.Abs(shell.ColumnDefinitions[0].ActualWidth - largeWidth) < 1 &&
+            Math.Abs(body.RowDefinitions[2].ActualHeight - largeHeight) < 1, "Expansion did not restore preferred sizes");
         ((ICommand)commands["Reset"]!).Execute(null);
         Require(Member<System.Collections.IDictionary>(window, "_views").Count == 1, "Reset leaked controls");
         session.Layout.Dark = true;

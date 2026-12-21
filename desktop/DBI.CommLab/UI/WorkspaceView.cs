@@ -84,8 +84,8 @@ public partial class MainWindow
 
     private void FitPanels()
     {
-        double availableWidth = Shell.ActualWidth > 0 ? Shell.ActualWidth : Width;
-        double availableHeight = Body.ActualHeight > 0 ? Body.ActualHeight : Height;
+        double availableWidth = Viewport.ActualWidth > 0 ? Viewport.ActualWidth : Width;
+        double availableHeight = Viewport.ActualHeight > 0 ? Viewport.ActualHeight : Height;
         double maxWidth = Math.Max(154, availableWidth - Shell.ColumnDefinitions[2].MinWidth - 4);
         double maxHeight = Math.Max(78, availableHeight - Body.RowDefinitions[0].MinHeight - 4);
         ExplorerWidth.MaxWidth = maxWidth;

@@ -106,6 +106,12 @@ public sealed class FluentModbusAdapter : IPlcAdapter
 
         try
         {
+            // Input-register and discrete-input offsets overlap writable addresses on the wire.
+            if (normalized.MemoryArea is not ("coil" or "holding-register"))
+                throw new PlcDriverException("Cannot write a read-only Modbus input.");
+            if (request.Values.Count == 0 || normalized.StartUnit < 0 ||
+                normalized.StartUnit + (long)request.Values.Count * normalized.UnitSpan > ushort.MaxValue + 1L)
+                throw new PlcDriverException("Write spans outside the Modbus address space.");
             if (_useMockMode)
             {
                 WriteMock(config.Id, normalized, request.Values);

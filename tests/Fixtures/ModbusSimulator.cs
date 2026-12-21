@@ -57,7 +57,12 @@ public sealed class ModbusSimulator : IAsyncDisposable
             var value = BinaryPrimitives.ReadUInt16BigEndian(request.AsSpan(3));
             byte fc = request[0];
             byte[] response;
-            if (fc is 1 or 2 or 3 or 4)
+            if (fc is 1 or 2 or 3 or 4 or 16 && address + value > Words.Length)
+            {
+                if (fc == 16) Writes.Enqueue((header[6], fc, address, value));
+                response = [(byte)(fc | 0x80), 2];
+            }
+            else if (fc is 1 or 2 or 3 or 4)
             {
                 Interlocked.Increment(ref _reads);
                 int bytes = fc < 3 ? (value + 7) / 8 : value * 2;

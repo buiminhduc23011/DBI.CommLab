@@ -111,6 +111,42 @@ public class RuntimeLifecycleTests
     }
 
     [Theory]
+    [InlineData("10001", "Bool")]
+    [InlineData("DI1", "Bool")]
+    [InlineData("30001", "Int32")]
+    [InlineData("IR0", "Int16")]
+    [InlineData("C0", "Bool")]
+    [InlineData("C65537", "Bool")]
+    [InlineData("HR105536", "Int32")]
+    public async Task RejectsReadOnlyOrOutOfRangeModbusWritesBeforeTransmission(string address, string type)
+    {
+        await using var server = new ModbusSimulator();
+        await using var runtime = new PlcRuntime();
+        var gen = await runtime.ConnectAsync(Config(server.Port));
+        var response = await runtime.WriteAsync(gen, new(address, type, ["1"]));
+        Assert.False(response.Success);
+        Assert.Empty(server.Writes);
+        Assert.Equal(1450, server.Words[0]);
+        Assert.False(server.Coils[0]);
+    }
+
+    [Theory]
+    [InlineData("C1", "Bool", 5, 0)]
+    [InlineData("C65536", "Bool", 5, 65535)]
+    [InlineData("HR0", "Int16", 6, 0)]
+    [InlineData("HR105535", "Int32", 16, 65534)]
+    public async Task ModbusWritableAliasesWithinPduAddressSpace(string address, string type, int fc, int offset)
+    {
+        await using var server = new ModbusSimulator();
+        await using var runtime = new PlcRuntime();
+        var gen = await runtime.ConnectAsync(Config(server.Port));
+        var result = await runtime.WriteAsync(gen, new(address, type, ["1"]));
+        Assert.True(result.Success, result.Error);
+        var write = Assert.Single(server.Writes);
+        Assert.Equal((fc, offset), (write.Function, write.Address));
+    }
+
+    [Theory]
     [InlineData("Int16", "-1", 65535, -1)]
     [InlineData("Int16", "-32768", 32768, -1)]
     [InlineData("UInt16", "65535", 65535, -1)]

@@ -1,0 +1,202 @@
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using DBI.CommLab.Models;
+
+namespace DBI.CommLab.Legacy;
+
+/// <summary>Only reads an explicit export. No Chromium access or persisted runtime state.</summary>
+public static class LegacyProfileSnapshot
+{
+    public const string V1 = "plc-test-studio.profiles.v1";
+    public const string V2 = "plc-test-studio.profiles.v2";
+
+    public static JsonDocument ReadFile(string key, string path) =>
+        Read(key, new UTF8Encoding(false, true).GetString(File.ReadAllBytes(path)).TrimStart('\uFEFF'));
+
+    public static JsonDocument Read(string key, string json)
+    {
+        var document = Parse(key, json);
+        try
+        {
+            _ = Profiles(document.RootElement);
+            return document;
+        }
+        catch
+        {
+            document.Dispose();
+            throw;
+        }
+    }
+
+    public static List<PlcProfile> Decode(string key, string json)
+    {
+        using var document = Parse(key, json);
+        return Profiles(document.RootElement);
+    }
+
+    private static JsonDocument Parse(string key, string json)
+    {
+        if (key is not (V1 or V2)) throw new ArgumentException("Unknown legacy profile key.", nameof(key));
+        return JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
+    }
+
+    private static List<PlcProfile> Profiles(JsonElement array)
+    {
+        var result = new List<PlcProfile>();
+        var ids = new HashSet<string>();
+        foreach (var source in Entries(array, "profiles"))
+        {
+            var protocol = Required(source, "protocol");
+            if (!PlcProfile.Protocols.Contains(protocol)) throw new JsonException("Unknown PLC protocol.");
+            var profile = new PlcProfile
+            {
+                Id = Id(source, ids),
+                Name = Required(source, "name"),
+                Protocol = protocol,
+                Host = Required(source, "host"),
+                Port = Integer(source, "port") ?? throw new JsonException("Missing port."),
+                PollIntervalMs = Integer(source, "pollIntervalMs") ?? 1000,
+                StationId = Integer(source, "stationId"),
+                Rack = Integer(source, "rack"),
+                Slot = Integer(source, "slot"),
+                NetworkNo = Integer(source, "networkNo"),
+                StationNo = Integer(source, "stationNo")
+            };
+            if (profile.Port is < 1 or > 65535 || profile.PollIntervalMs <= 0)
+                throw new JsonException("Invalid port or polling interval.");
+            if (source.TryGetProperty("watchTables", out var tables))
+            {
+                if (source.TryGetProperty("registers", out _)) throw new JsonException("Ambiguous register collections.");
+                var tableIds = new HashSet<string>();
+                foreach (var table in Entries(tables, "watchTables"))
+                    profile.WatchTables.Add(new WatchTable
+                    {
+                        Id = Id(table, tableIds),
+                        Name = Optional(table, "name") ?? "Watch Table",
+                        Registers = Registers(table, protocol)
+                    });
+            }
+            else
+            {
+                // Early CommTest profiles may contain only the connection settings.
+                profile.WatchTables.Add(new WatchTable
+                {
+                    Registers = source.TryGetProperty("registers", out _) ? Registers(source, protocol) : []
+                });
+            }
+            result.Add(profile);
+        }
+        return result;
+    }
+
+    private static List<Register> Registers(JsonElement parent, string protocol)
+    {
+        if (!parent.TryGetProperty("registers", out var rows)) throw new JsonException("Missing registers.");
+        var result = new List<Register>();
+        var ids = new HashSet<string>();
+        foreach (var row in Entries(rows, "registers"))
+        {
+            var address = Address(row, protocol);
+            var mode = (Optional(row, "rwMode") ?? "R").ToUpperInvariant();
+            if (mode is not ("R" or "W")) throw new JsonException("Invalid R/W mode.");
+            var type = Optional(row, "dataType")?.ToLowerInvariant() switch
+            {
+                "bool" or "boolean" => "Bool",
+                "int16" or "short" or null => "Int16",
+                "uint16" or "word" => "UInt16",
+                "int32" or "dint" => "Int32",
+                "uint32" or "dword" => "UInt32",
+                "float" or "real" => "Float",
+                _ => throw new JsonException("Unknown data type.")
+            };
+            result.Add(new Register
+            {
+                Id = Id(row, ids),
+                TagName = Required(row, "tagName"),
+                Address = address,
+                Value = Scalar(row, "value") ?? "",
+                LastUpdate = Optional(row, "lastUpdate") ?? "-",
+                DataType = type,
+                RwMode = mode
+            });
+        }
+        return result;
+    }
+
+    private static string Address(JsonElement row, string protocol)
+    {
+        var text = Scalar(row, "address")?.Trim();
+        if (string.IsNullOrEmpty(text)) throw new JsonException("Missing address.");
+        var area = Optional(row, "area")?.ToUpperInvariant();
+        if (!text.All(char.IsAsciiDigit))
+        {
+            if (!char.IsAsciiLetter(text[0]) || area is not null)
+                throw new JsonException("Invalid legacy address.");
+            return text;
+        }
+        if (protocol == "Modbus TCP" && area is null && text.Length is 5 or 6) return text;
+        if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var number))
+            throw new JsonException("Invalid address number.");
+        if (protocol != "Modbus TCP")
+            return protocol.StartsWith("Siemens", StringComparison.Ordinal) ? $"DB1.DBW{text}" : $"D{text}";
+        return area switch
+        {
+            "COIL" => number.ToString("D5", CultureInfo.InvariantCulture),
+            "DI" => (number >= 10001 ? number : 10000 + number).ToString(CultureInfo.InvariantCulture),
+            "IR" => (number >= 30001 ? number : 30000 + number).ToString(CultureInfo.InvariantCulture),
+            "HR" or null => (number >= 40001 ? number : 40000 + number).ToString(CultureInfo.InvariantCulture),
+            _ => throw new JsonException("Unknown Modbus area.")
+        };
+    }
+
+    private static IEnumerable<JsonElement> Entries(JsonElement value, string name)
+    {
+        if (value.ValueKind != JsonValueKind.Array) throw new JsonException($"{name} must be an array.");
+        foreach (var item in value.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) throw new JsonException($"Invalid entry in {name}.");
+            yield return item;
+        }
+    }
+
+    private static string Id(JsonElement source, HashSet<string> ids)
+    {
+        var id = Scalar(source, "id") ?? Guid.NewGuid().ToString("N");
+        if (string.IsNullOrWhiteSpace(id) || !ids.Add(id)) throw new JsonException("Empty or duplicate ID.");
+        return id;
+    }
+
+    private static int? Integer(JsonElement source, string key)
+    {
+        var text = Scalar(source, key);
+        if (text is null) return null;
+        if (!int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n))
+            throw new JsonException($"Invalid integer in {key}.");
+        return n;
+    }
+
+    private static string Required(JsonElement source, string key) =>
+        Optional(source, key) ?? throw new JsonException($"Missing {key}.");
+
+    private static string? Optional(JsonElement source, string key)
+    {
+        if (!source.TryGetProperty(key, out var value)) return null;
+        if (value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(value.GetString()))
+            throw new JsonException($"Invalid {key}.");
+        return value.GetString();
+    }
+
+    private static string? Scalar(JsonElement source, string key)
+    {
+        if (!source.TryGetProperty(key, out var value)) return null;
+        return value.ValueKind switch
+        {
+            JsonValueKind.String => value.GetString(),
+            JsonValueKind.Number => value.GetRawText(),
+            JsonValueKind.True or JsonValueKind.False when key == "value" => value.GetRawText(),
+            _ => throw new JsonException($"Invalid {key}.")
+        };
+    }
+}

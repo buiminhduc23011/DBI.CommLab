@@ -1,5 +1,22 @@
 <h1 align="center">DBI CommTest</h1>
 
+> DBI.CommLab 2.0 dùng WPF/.NET 10. Mã CommTest hiện có được giữ làm baseline và phục vụ nghiên cứu migration. `npm run pack:win` hiện dùng `--publish always`, không chạy lệnh này cho bản build nội bộ. Chỉ dùng fixture và thiết bị mô phỏng loopback khi kiểm thử, không dùng profile hoặc SQLite thật.
+
+### Baseline native đang phát triển
+
+Cần Windows và .NET SDK 10.0.401 (xem `global.json`). Chạy ở gốc repository:
+
+```powershell
+dotnet build desktop/DBI.CommLab/DBI.CommLab.csproj
+dotnet test tests/CommLab.Tests/CommLab.Tests.csproj --filter FullyQualifiedName~LegacyProfile
+dotnet test tests/CommLab.Tests/CommLab.Tests.csproj --filter FullyQualifiedName~LegacyPlc
+dotnet run --project tests/CommLab.DesktopSmoke/CommLab.DesktopSmoke.csproj -- --case startup
+```
+
+Smoke chạy cửa sổ WPF thật. Runner đặt `DBI_COMMLAB_TEST_DATA` thành thư mục tạm riêng, kiểm tra trạng thái Offline qua Windows UI Automation và dọn sau khi process thoát. Runner báo lỗi khi hết thời gian, đóng đúng process do nó tạo và trả mã khác 0. Ngân sách chờ mặc định của harness là 20 giây mở, 10 giây đóng. Có thể đặt `COMMLAB_SMOKE_START_SECONDS` và `COMMLAB_SMOKE_CLOSE_SECONDS` lớn hơn trên VM chậm. Đây là thời gian chờ của phép thử, không phải giới hạn hiệu năng sản phẩm. Runner in thời gian thực để đối chiếu.
+
+Snapshot v1/v2 dùng fixture theo `frontend/src/routes/Home/constants.ts` và `types.ts`. Đọc profile chỉ chuyển đổi trong bộ nhớ. Nguồn Chromium và SQLite phải được sao lưu và đối chiếu riêng trước khi dùng công cụ di trú. Xem [điều tra dữ liệu 1.x](desktop/LEGACY-MIGRATION.md).
+
 <p align="center">
   <strong>Công cụ kiểm tra giao tiếp PLC miễn phí — dành cho kỹ sư tự động hóa</strong>
 </p>

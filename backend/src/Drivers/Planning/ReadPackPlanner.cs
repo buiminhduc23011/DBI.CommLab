@@ -66,14 +66,11 @@ public sealed class ReadPackPlanner
                 }
 
                 var candidateEnd = Math.Max(currentEnd, binding.Address.EndUnit);
-                var candidateUnits = candidateEnd - currentStart + 1;
+                var candidateUnits = (candidateEnd - currentStart + 1) / sample.Stride;
                 var gap = binding.Address.StartUnit - currentEnd - 1;
 
-                // B/L/F/V word reads start at a bit index and return 16 consecutive bits
-                // per word. Adjacent head addresses overlap, so do not combine them by word index.
-                bool overlapping = sample.ProtocolFamily == "mitsubishi" && !sample.IsBit &&
-                    Adapters.MitsubishiMcpXAdapter.WordAccessToBits(sample.DeviceCode);
-                if (!overlapping && gap <= allowedGap && candidateUnits <= maxUnits)
+                // Only extend a bit-addressed word pack at the next full word boundary.
+                if ((sample.Stride == 1 ? gap <= allowedGap : gap == 0) && candidateUnits <= maxUnits)
                 {
                     current.Add(binding);
                     currentEnd = candidateEnd;
@@ -106,7 +103,7 @@ public sealed class ReadPackPlanner
             first.DeviceCode,
             first.PackUnitKind,
             startUnit,
-            endUnit - startUnit + 1,
+            (endUnit - startUnit + 1) / first.Stride,
             first.DbNumber,
             items.ToList());
     }

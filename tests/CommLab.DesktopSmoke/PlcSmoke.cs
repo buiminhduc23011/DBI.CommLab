@@ -99,7 +99,9 @@ internal static class PlcSmoke
         app.SetText("TagCount", "101");
         app.Invoke("Accept");
         app.Wait(() => app.TextOf("DialogError")?.Contains("100") == true, "Missing range error");
+        app.Wait(() => app.Maybe("Modal") != null && !app.IsOwnerEnabled, "Bad count dismissed Add");
         app.SetText("TagCount", "2");
+        Require(Value(app.Find("TagCount")) == "2", "Could not correct count");
         app.Invoke("Accept");
         app.WaitGone("Modal");
         CheckRows(app, "empty", 2, false);

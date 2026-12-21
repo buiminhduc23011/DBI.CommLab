@@ -108,8 +108,9 @@ public sealed class PlcReadExecutor
             throw new PlcDriverException($"No word payload returned for '{address.CanonicalAddress}'.");
         }
 
-        var index = address.StartUnit - pack.StartUnit;
-        if (index < 0 || index >= result.Words.Count)
+        int offset = address.StartUnit - pack.StartUnit;
+        int index = offset / address.Stride;
+        if (offset < 0 || offset % address.Stride != 0 || index >= result.Words.Count)
         {
             throw new PlcDriverException($"Word result for '{address.CanonicalAddress}' is out of pack range.");
         }

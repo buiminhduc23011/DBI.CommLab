@@ -144,9 +144,7 @@ public static partial class PlcRules
         return parsed;
     }
 
-    private static int Step(NormalizedAddress address) =>
-        address.ProtocolFamily == "mitsubishi" && !address.IsBit && MitsubishiMcpXAdapter.WordAccessToBits(address.DeviceCode)
-            ? 16 * address.UnitSpan : address.UnitSpan;
+    private static int Step(NormalizedAddress address) => address.Stride * address.UnitSpan;
 
     public static bool Writable(string protocol, string address, string type)
     {

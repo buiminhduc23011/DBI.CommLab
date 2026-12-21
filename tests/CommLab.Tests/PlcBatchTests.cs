@@ -69,6 +69,57 @@ public sealed class PlcBatchTests
     }
 
     [Theory]
+    [InlineData("B", 100, 1)]
+    [InlineData("L", 257, 1)]
+    [InlineData("F", 129, 2)]
+    [InlineData("V", 128, 2)]
+    public async Task ContiguousMcBitDeviceWordsUseTheBitStride(string prefix, int count, int words)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var ct = limit.Token;
+        var config = PlcRules.Connection(new() { Protocol = "Mitsubishi FX5U", Port = ((IPEndPoint)listener.LocalEndpoint).Port });
+        var type = words == 1 ? "Int16" : "UInt32";
+        var addresses = new List<string>();
+        for (int offset = 0; offset < count; offset += 100)
+        {
+            var startAddress = (3 + 16 * words * offset).ToString(prefix == "B" ? "X" : "D");
+            addresses.AddRange(PlcRules.Addresses(config.Protocol, prefix + startAddress, type, Math.Min(count - offset, 100)));
+        }
+        var requests = addresses.Select((a, i) => new ReadItemRequest(i.ToString(), a, type)).Reverse().ToArray();
+        await using var runtime = new PlcRuntime();
+        var gen = await runtime.ConnectAsync(config, ct);
+        using var client = await listener.AcceptTcpClientAsync(ct);
+        var stream = client.GetStream();
+        var read = runtime.ReadAsync(gen, requests, ct);
+        for (int start = 0; start < count * words; start += 256)
+        {
+            int size = Math.Min(256, count * words - start);
+            var packet = await Receive(stream, false, ct);
+            Assert.Equal("01040000", Convert.ToHexString(packet[11..15]));
+            Assert.Equal(3 + 16 * start, BinaryPrimitives.ReadInt32LittleEndian(packet.AsSpan(15)) & 0xFFFFFF);
+            Assert.Equal(size, BinaryPrimitives.ReadUInt16LittleEndian(packet.AsSpan(19)));
+            var answer = new byte[11 + 2 * size];
+            Convert.FromHexString("D00000FFFF0300").CopyTo(answer, 0);
+            BinaryPrimitives.WriteUInt16LittleEndian(answer.AsSpan(7), (ushort)(2 + 2 * size));
+            for (int j = 0; j < size; j++)
+                BinaryPrimitives.WriteUInt16LittleEndian(answer.AsSpan(11 + 2 * j), (ushort)(start + j + 1));
+            await stream.WriteAsync(answer, ct);
+        }
+        var batch = await read;
+        Assert.Equal((count * words + 255) / 256, batch.Stats.DriverRequestCount);
+        Assert.Equal(count, batch.Items.Count);
+        for (int i = 0; i < count; i++)
+        {
+            int low = i * words + 1;
+            int expected = words == 1 ? low : low | (low + 1) << 16;
+            Assert.Equal(expected.ToString(), batch.Items[count - i - 1].Value?.ToString());
+        }
+        Assert.False(stream.DataAvailable);
+    }
+
+    [Theory]
     [InlineData(true, false, 480, 101, true)]
     [InlineData(true, false, 480, 226, true)]
     [InlineData(true, false, 480, 227, false)]

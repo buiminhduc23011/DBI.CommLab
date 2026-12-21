@@ -70,14 +70,31 @@ internal sealed class DesktopApp(string executable) : IDisposable
             Thread.Sleep(50);
         }
         while (sw.Elapsed.TotalSeconds < seconds);
-        throw new TimeoutException(message + " · available controls " + string.Join(" ", Ids().Take(100)));
+        throw new TimeoutException(message + " · owner enabled " + IsOwnerEnabled +
+            " · modal " + TextOf("Modal") + " · available controls " + string.Join(" ", Ids().Take(100)));
     }
 
     public IEnumerable<string> Ids() => Window.FindAll(TreeScope.Descendants, System.Windows.Automation.Condition.TrueCondition)
         .Cast<AutomationElement>().Select(e => e.Current.AutomationId).Where(s => !string.IsNullOrEmpty(s));
 
-    public AutomationElement? Maybe(string id, AutomationElement? parent = null) =>
-        (parent ?? Window).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, id));
+    public AutomationElement? Maybe(string id, AutomationElement? parent = null)
+    {
+        var match = new PropertyCondition(AutomationElement.AutomationIdProperty, id);
+        var scope = parent ?? Window;
+        var found = scope.FindFirst(TreeScope.Descendants, match);
+        if (found != null || parent != null) return found;
+        // Windows can expose a modal in its own UIA tree when activation or DPI changes.
+        // Only query the enabled popup of this process, never another desktop window.
+        var owner = Process.MainWindowHandle;
+        var popup = GetWindow(owner, 6); // GW_ENABLEDPOPUP
+        if (popup == 0 || popup == owner || GetWindowThreadProcessId(popup, out var pid) == 0 || pid != Process.Id)
+            return null;
+        var dialog = AutomationElement.FromHandle(popup);
+        if (dialog.Current.AutomationId != "Modal") return null;
+        return id == "Modal" ? dialog : dialog.FindFirst(TreeScope.Descendants, match);
+    }
+
+    public bool IsOwnerEnabled => IsWindowEnabled(Process.MainWindowHandle);
 
     public AutomationElement Find(string id)
     {
@@ -90,19 +107,27 @@ internal sealed class DesktopApp(string executable) : IDisposable
     public string Name(string id) => Find(id).Current.Name;
     public Rect Bounds(string id) => Find(id).Current.BoundingRectangle;
     public void RequireName(string id, string name) => Wait(() => TextOf(id) == name, $"Expected {id} = {name}");
-    public void WaitGone(string id) => Wait(() => Maybe(id) == null, $"Still visible {id}");
+    public void WaitGone(string id) => Wait(() => (id != "Modal" || IsOwnerEnabled) &&
+        Maybe(id) == null, $"Still visible {id}");
 
     public void Invoke(string id)
     {
         var control = Find(id);
         Wait(() => (control = Maybe(id))?.Current.IsEnabled == true, "Disabled " + id);
+        if (id is "Accept" or "Cancel" or "Discard")
+            Wait(() => !IsOwnerEnabled && Maybe("Modal") is { Current.BoundingRectangle.Height: > 0 } &&
+                       (control = Maybe(id)) is { Current.IsEnabled: true, Current.IsOffscreen: false },
+                "Dialog did not finish opening for " + id);
+        Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff} · Invoke {id}");
         ((InvokePattern)control!.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
-        if (id is "Cancel" or "Discard") WaitGone("Modal");
+        if (id is "Cancel" or "Discard")
+            Wait(() => IsOwnerEnabled && Maybe("Modal") == null, "Modal did not close");
     }
 
     public void SetText(string id, string text)
     {
         var element = Find(id);
+        Wait(() => element.Current.IsEnabled && element.Current.BoundingRectangle.Width > 0, "Field not ready " + id);
         ((ValuePattern)element.GetCurrentPattern(ValuePattern.Pattern)).SetValue(text);
     }
 
@@ -211,6 +236,7 @@ internal sealed class DesktopApp(string executable) : IDisposable
 
     public void CaptureTheme(string label, bool dark)
     {
+        RequireName("Theme", dark ? "Switch to light theme" : "Switch to dark theme");
         var clock = Stopwatch.StartNew();
         do
         {
@@ -238,6 +264,9 @@ internal sealed class DesktopApp(string executable) : IDisposable
         Wait(() => !IsIconic(handle) && Window.Current.BoundingRectangle.Width > 800, "Test window is minimized");
     }
 
+    [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, uint command);
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(nint hwnd);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint processId);
     [DllImport("user32.dll")] private static extern bool IsIconic(nint hwnd);
     [DllImport("user32.dll")] private static extern bool ShowWindowAsync(nint hwnd, int command);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint hwnd);

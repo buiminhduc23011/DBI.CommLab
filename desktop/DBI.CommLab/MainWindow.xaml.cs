@@ -83,7 +83,7 @@ public partial class MainWindow : Window
         try
         {
             _session = await Task.Run(() => new WorkspaceSession(_store));
-            Theme(Layout.Dark);
+            ApplyTheme();
             if (_session.Warning != null) Notify(_session.Warning, true);
             Render();
             Log("Workspace", $"Opened offline · {_document!.Profiles.Count} PLC profiles.");
@@ -97,6 +97,15 @@ public partial class MainWindow : Window
         }
         RecoverImport.IsEnabled = RecoverPrevious.IsEnabled = _session == null;
         CommandManager.InvalidateRequerySuggested();
+    }
+
+    private void ApplyTheme()
+    {
+        Theme(Layout.Dark);
+        var button = ViewTools.Children.OfType<Button>().Single(b => b.Command == _actions["Theme"]);
+        var name = Layout.Dark ? "Switch to light theme" : "Switch to dark theme";
+        button.ToolTip = name;
+        System.Windows.Automation.AutomationProperties.SetName(button, name);
     }
 
     private void LayoutChanged()
@@ -153,7 +162,7 @@ public partial class MainWindow : Window
         Register("DeleteTable", "Delete table…", "\uE74D", DeleteTable, () => CurrentTable != null);
         Register("Explorer", "Explorer", "\uE8B7", () => { Layout.ShowExplorer = !Layout.ShowExplorer; FitPanels(); LayoutChanged(); });
         Register("Output", "Output", "\uE756", () => { Layout.ShowOutput = !Layout.ShowOutput; FitPanels(); LayoutChanged(); });
-        Register("Theme", "Switch theme", "\uE706", () => { Theme(Layout.Dark = !Layout.Dark); LayoutChanged(); });
+        Register("Theme", "Switch theme", "\uE706", () => { Layout.Dark = !Layout.Dark; ApplyTheme(); LayoutChanged(); });
         Register("Reset", "Reset layout", "\uE777", () =>
         {
             _session!.ResetLayout();

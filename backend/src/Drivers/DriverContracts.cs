@@ -61,7 +61,10 @@ public sealed record NormalizedAddress(
     string CanonicalAddress,
     bool IsBit)
 {
-    public int EndUnit => StartUnit + UnitSpan - 1;
+    // MC word access to a bit device uses a bit head and a word count.
+    internal int Stride => ProtocolFamily == "mitsubishi" && PackUnitKind == PlcPackUnitKind.Word &&
+        Adapters.MitsubishiMcpXAdapter.WordAccessToBits(DeviceCode) ? 16 : 1;
+    public int EndUnit => StartUnit + UnitSpan * Stride - 1;
 
     public string GroupKey => $"{ProtocolFamily}|{MemoryArea}|{DeviceCode}|{DbNumber?.ToString(CultureInfo.InvariantCulture) ?? "-"}|{PackUnitKind}";
 }
@@ -80,7 +83,7 @@ public sealed record ReadPack(
     int? DbNumber,
     IReadOnlyList<ReadPackItemBinding> Items)
 {
-    public int EndUnit => StartUnit + UnitCount - 1;
+    public int EndUnit => StartUnit + UnitCount * (Items.Count == 0 ? 1 : Items[0].Address.Stride) - 1;
 }
 
 public sealed record ReadPlan(

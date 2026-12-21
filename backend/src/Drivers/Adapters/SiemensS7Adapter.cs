@@ -101,13 +101,17 @@ public sealed class SiemensS7Adapter(PlcAddressParser parser) : IPlcAdapter
             Word(reply, 13) != parameters || Word(reply, 15) != reply.Length - 19 - parameters ||
             reply[19] != request[17])
             throw new IOException("Unexpected S7 function, PDU reference or length.");
-        if (Word(reply, 17) != 0) throw new PlcDriverException($"S7 device error {Word(reply, 17):X4}.");
+        // A PDU-level failure is not an item status. Do not keep a channel usable
+        // based on the error field alone when the rest of the envelope may be invalid.
+        if (Word(reply, 17) != 0) throw new IOException($"S7 PDU error {Word(reply, 17):X4}.");
     }
 
     private static Task<byte[]> Transfer(PlcTcpSession session, string area, int db, int startBit, int count,
         bool bit, byte[]? payload, CancellationToken token) => session.ExchangeAsync(async (stream, ct) =>
     {
-        if (db is < 0 or > 65535 || startBit < 0 || count is < 1 or > 200 ||
+        // Exclude TPKT/COTP. S7 write overhead is 10 + 14 + 4, read response 12 + 2 + 4.
+        int maximum = session.PduSize - (payload == null ? 18 : 28);
+        if (db is < 0 or > 65535 || startBit < 0 || count < 1 || count > maximum ||
             startBit + (bit ? 1 : 8L * count) > 0x1000000)
             throw new PlcDriverException("Unsupported S7 address or span.");
         var job = Job(session, 14, payload == null ? 0 : 4 + payload.Length);
@@ -134,8 +138,9 @@ public sealed class SiemensS7Adapter(PlcAddressParser parser) : IPlcAdapter
             payload.CopyTo(job, 35);
         }
         var response = await Send(stream, job, ct).ConfigureAwait(false);
+        if (response.Length > session.PduSize + 7) throw new IOException("S7 reply exceeded negotiated PDU size.");
         Check(response, job, 2);
-        if (response.Length < 22 || response.Length > session.PduSize + 7 || response[20] != 1)
+        if (response.Length < 22 || response[20] != 1)
             throw new IOException("Invalid S7 item count or PDU size.");
         if (response[21] != 0xff)
         {

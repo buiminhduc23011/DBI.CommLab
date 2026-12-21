@@ -224,10 +224,8 @@ public sealed class PlcMonitor : IAsyncDisposable
     {
         _pending = null;
         if (!CanWrite(profile, row)) throw new InvalidOperationException("Target unavailable or read only.");
-        if (PlcRules.ValueError(row.DataType, input) is { } error) throw new ArgumentException(error);
-        var effective = row.DataType == "Float"
-            ? float.Parse(input, NumberStyles.Float, CultureInfo.InvariantCulture).ToString("R", CultureInfo.InvariantCulture)
-            : input.Trim();
+        if (PlcRules.NormalizeValue(row.DataType, input, out var effective) is { } error)
+            throw new ArgumentException(error);
         return _pending = new(_runtime.Generation!.Value, _revision, profile, row, effective);
     }
 

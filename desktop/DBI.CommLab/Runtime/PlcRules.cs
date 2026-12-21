@@ -109,6 +109,8 @@ public static partial class PlcRules
             var match = Device().Match(text);
             if (!match.Success) return "Enter a valid device code and index.";
             var prefix = match.Groups[1].Value;
+            if (protocol.StartsWith("Mitsubishi", StringComparison.Ordinal) && MitsubishiMcpXAdapter.WordAccessToBits(prefix))
+                return null;
             if (prefix is "DX" or "DY") return null;
             bit = prefix is "C" or "M" or "X" or "Y" or "S" or "TS" or "TC" or "CS" or "CC" or "SC" or "SS" or "SM";
         }
@@ -123,7 +125,7 @@ public static partial class PlcRules
         try { parsed = (parser ?? new PlcAddressParser()).Parse(config, new("check", address, type)); }
         catch (Exception e) when (e is FormatException or OverflowException or PlcDriverException)
         { throw new ArgumentException("Unsupported driver address.", e); }
-        var end = (long)parsed.StartUnit + parsed.UnitSpan - 1;
+        var end = (long)parsed.StartUnit + Step(parsed) - 1;
         if (parsed.StartUnit < 0 || end > int.MaxValue ||
             parsed.ProtocolFamily == "modbus" && end > ushort.MaxValue ||
             parsed.ProtocolFamily == "siemens" && (parsed.DbNumber > ushort.MaxValue || end > 0x1FFFFF) ||
@@ -142,6 +144,10 @@ public static partial class PlcRules
         return parsed;
     }
 
+    private static int Step(NormalizedAddress address) =>
+        address.ProtocolFamily == "mitsubishi" && !address.IsBit && MitsubishiMcpXAdapter.WordAccessToBits(address.DeviceCode)
+            ? 16 * address.UnitSpan : address.UnitSpan;
+
     public static bool Writable(string protocol, string address, string type)
     {
         try { Resolve(Connection(new() { Protocol = protocol }), address, type); }
@@ -155,12 +161,21 @@ public static partial class PlcRules
         if (protocol.StartsWith("Siemens", StringComparison.Ordinal)) return !text.StartsWith('I');
         var prefix = Device().Match(text).Groups[1].Value;
         if (protocol.StartsWith("Delta", StringComparison.Ordinal)) return prefix is "M" or "S" or "D";
+        if (MitsubishiMcpXAdapter.WordAccessToBits(prefix)) return type == "Bool";
         return prefix is not ("X" or "Y" or "DX" or "DY");
     }
 
-    public static string? ValueError(string type, string input)
+    public static string? ValueError(string type, string input) => NormalizeValue(type, input, out _);
+
+    public static string? NormalizeValue(string type, string input, out string effective)
     {
         var s = input.Trim();
+        effective = s;
+        if (type == "Float" && FluentModbusAdapter.TrySingle(s, out var f))
+        {
+            effective = f.ToString("R", Invariant);
+            return null;
+        }
         const NumberStyles integer = NumberStyles.AllowLeadingSign;
         bool valid = type switch
         {
@@ -169,7 +184,6 @@ public static partial class PlcRules
             "UInt16" => ushort.TryParse(s, integer, Invariant, out _),
             "Int32" => int.TryParse(s, integer, Invariant, out _),
             "UInt32" => uint.TryParse(s, integer, Invariant, out _),
-            "Float" => FluentModbusAdapter.TrySingle(s, out _),
             _ => false
         };
         return valid ? null : $"Enter a valid {type} value using a dot for decimals.";
@@ -198,7 +212,7 @@ public static partial class PlcRules
         var result = new List<string>(count);
         for (int i = 0; i < count; i++)
         {
-            long offset = bit ? (first.BitOffset + i) / 8 : first.UnitSpan * i;
+            long offset = bit ? (first.BitOffset + i) / 8 : Step(first) * i;
             var next = octal ? Convert.ToString(n + offset, 8).PadLeft(digits.Length, '0') :
                 (n + offset).ToString(hex ? "X" : "D", Invariant).PadLeft(digits.Length, '0');
             var text = head + next + (bit ? "." + (first.BitOffset + i) % 8 : "");

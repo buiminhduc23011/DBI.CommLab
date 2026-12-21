@@ -140,7 +140,7 @@ public sealed class PlcAddressParser
         var prefix = match.Groups["prefix"].Value.ToUpperInvariant();
         var numberToken = match.Groups["number"].Value.ToUpperInvariant();
         var isBit = prefix is "M" or "X" or "Y" or "TS" or "TC" or "CS" or "CC" or "SM" or "DX" or "DY"
-            or "S" or "SC" or "SS" or "B" or "L" or "F" or "V";
+            or "S" or "SC" or "SS" || dataType == PlcValueDataType.Bool && Adapters.MitsubishiMcpXAdapter.WordAccessToBits(prefix);
         var start = ParseDeviceNumber(prefix, numberToken);
         var canonical = $"{prefix}{numberToken}";
 

@@ -24,6 +24,8 @@ Thông tin phiên và lỗi chỉ có hiệu lực trong lúc chạy. Đo chu k�
 
 Kiểm tra cú pháp theo 1.x và kiểm tra đích truyền là hai bước riêng. Dữ liệu nhập chưa được hỗ trợ vẫn có thể lưu để đối chiếu. Không gửi tới vùng nhớ không xác định.
 
+MC 3E giữ chế độ đọc word cũ cho B/L/F/V. Mỗi word lấy 16 bit kể từ địa chỉ khai báo. Không gộp hai yêu cầu có điểm bắt đầu kề nhau. Dùng Bool để ghi một bit. Giao diện xác nhận một giá trị. API adapter cũ cho phép ghi theo lô trong một yêu cầu. Giới hạn S7 là PDU đã thương lượng trừ 28 byte, MC 3E theo lệnh 1401 trong bảng binary E71 mục 8.2 là 960 word hoặc 7.168 bit. Module thực tế có thể hỗ trợ ít hơn. Không tự chia lệnh ghi thành nhiều gói.
+
 Với DVP không xác định model cụ thể, chỉ dùng các đoạn cơ sở liên tục M0–M1535 và D0–D4095. Ánh xạ tuyến tính của thư viện tại M1536 cho cùng offset 0x0E00 với CS0. Chặn toàn bộ phần mở rộng, gồm cả thao tác nhiều thanh ghi đi qua ranh giới. Không dịch âm thầm sang vùng khác. Chưa kiểm tra PLC vật lý. Dùng địa chỉ được xác nhận cho đúng CPU.
 
 Kiểm tra trên loopback cho thấy lời gọi cấp cao Sharp7 1.1.84 và McpX 0.6.0 có thể chấp nhận phản hồi không khớp. Do đó adapter dùng mã kiểu của hai thư viện và đọc nguyên frame trong `PlcTcpSession` với hạn 5 giây cho mỗi lần trao đổi. S7 kiểm TSAP, PDU reference, hàm, kích thước và mã kết quả. [MC Protocol Reference Manual](https://dl.mitsubishielectric.com/dl/fa/document/manual/plc/sh080008/sh080008ab.pdf) mục 5.3 và 8.1–8.2 mô tả route, độ rộng và bảng mã cho 3E. Không có số thứ tự riêng trên 3E. Chỉ gửi một yêu cầu mỗi lúc, kiểm route và số byte đúng thao tác. Phản hồi lỗi thiết bị khác với sai cấu trúc. Mất đồng bộ sẽ đóng TCP. Giao diện từ chối số Float khác không mà mất độ lớn thành 0 và hiển thị giá trị Float thực sẽ truyền.

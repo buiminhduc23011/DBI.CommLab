@@ -193,6 +193,7 @@ public sealed class PlcMonitorTests
         Assert.Empty(peer.Writes);
         var rounded = monitor.Prepare(profile, row, "16777217");
         Assert.Contains("16777216", rounded.Summary);
+        Assert.Contains("1.5", monitor.Prepare(profile, row, "\u00a01.5\u2009").Summary);
         var change = monitor.Prepare(profile, row, "1e-45");
         Assert.Equal(WriteOutcome.ReadBack, await monitor.ConfirmAsync(change));
         Assert.Equal(1, peer.Words[1]);

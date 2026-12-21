@@ -13,8 +13,10 @@ public sealed class MitsubishiMcpXAdapter(PlcAddressParser parser) : IPlcAdapter
 
     public string DriverKey => "mcpx";
 
+    public static bool WordAccessToBits(string code) => code is "B" or "L" or "F" or "V";
+
     public static bool Supports(string code, bool bit) =>
-        Enum.TryParse<Prefix>(code, out var parsed) && Enum.IsDefined(parsed) &&
+        WordAccessToBits(code) || Enum.TryParse<Prefix>(code, out var parsed) && Enum.IsDefined(parsed) &&
         bit == (parsed is Prefix.M or Prefix.X or Prefix.Y or Prefix.SM or Prefix.DX or Prefix.DY or Prefix.S
             or Prefix.SS or Prefix.SC or Prefix.TC or Prefix.TS or Prefix.CS or Prefix.CC
             or Prefix.L or Prefix.F or Prefix.V or Prefix.B or Prefix.SB);
@@ -35,8 +37,11 @@ public sealed class MitsubishiMcpXAdapter(PlcAddressParser parser) : IPlcAdapter
     private static Task<byte[]> Transfer(PlcTcpSession session, string code, int start, int units, bool bit,
         byte[]? payload, CancellationToken token)
     {
-        if (!Supports(code, bit) || start < 0 || units < 1 || units > (bit ? 1024 : 256) ||
-            start + (long)units > 0x1000000) throw new PlcDriverException("Unsupported MC device, width or span.");
+        // MC protocol manual 8.2. Binary 3E write limits are distinct from our read aggregation policy.
+        int maximum = payload == null ? (bit ? 1024 : 256) : (bit ? 7168 : 960);
+        int stride = !bit && WordAccessToBits(code) ? 16 : 1;
+        if (!Supports(code, bit) || start < 0 || units < 1 || units > maximum ||
+            start + (long)units * stride > 0x1000000) throw new PlcDriverException("Unsupported MC device, width or span.");
         var request = new byte[21 + (payload?.Length ?? 0)];
         request[0] = 0x50;
         request[3] = request[4] = 0xff;
@@ -104,7 +109,8 @@ public sealed class MitsubishiMcpXAdapter(PlcAddressParser parser) : IPlcAdapter
         try
         {
             var address = parser.Parse(config, new("write", request.Address, request.DataType, "W"));
-            if (address.DeviceCode is "X" or "Y" or "DX" or "DY" || request.Values.Count == 0)
+            if (address.DeviceCode is "X" or "Y" or "DX" or "DY" || request.Values.Count == 0 ||
+                !address.IsBit && WordAccessToBits(address.DeviceCode))
                 throw new PlcDriverException("Unsupported Mitsubishi write destination.");
             int count = checked(request.Values.Count * address.UnitSpan);
             byte[] data;

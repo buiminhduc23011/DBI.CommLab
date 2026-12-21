@@ -69,7 +69,11 @@ public sealed class ReadPackPlanner
                 var candidateUnits = candidateEnd - currentStart + 1;
                 var gap = binding.Address.StartUnit - currentEnd - 1;
 
-                if (gap <= allowedGap && candidateUnits <= maxUnits)
+                // B/L/F/V word reads start at a bit index and return 16 consecutive bits
+                // per word. Adjacent head addresses overlap, so do not combine them by word index.
+                bool overlapping = sample.ProtocolFamily == "mitsubishi" && !sample.IsBit &&
+                    Adapters.MitsubishiMcpXAdapter.WordAccessToBits(sample.DeviceCode);
+                if (!overlapping && gap <= allowedGap && candidateUnits <= maxUnits)
                 {
                     current.Add(binding);
                     currentEnd = candidateEnd;

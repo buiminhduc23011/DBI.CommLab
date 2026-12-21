@@ -15,8 +15,6 @@ public sealed class PlcRouteTests
     [Theory]
     [InlineData("Mitsubishi FX5U", "T1", "Int16")]
     [InlineData("Mitsubishi FX3U", "C9", "Bool")]
-    [InlineData("Mitsubishi FX5U", "L1", "Int16")]
-    [InlineData("Mitsubishi FX5U", "B2", "Float")]
     [InlineData("Delta DVP", "M1536", "Bool")]
     [InlineData("Delta DVP", "M1791", "Bool")]
     [InlineData("Delta DVP", "M1792", "Bool")]
@@ -78,6 +76,9 @@ public sealed class PlcRouteTests
     [InlineData(true, "read-reference")]
     [InlineData(true, "read-function")]
     [InlineData(true, "read-short")]
+    [InlineData(true, "oversized")]
+    [InlineData(true, "oversized-error")]
+    [InlineData(true, "wrong-status-structure")]
     [InlineData(true, "read-length")]
     [InlineData(true, "read-type")]
     [InlineData(false, "write-route")]
@@ -139,7 +140,22 @@ public sealed class PlcRouteTests
                         _ => "D00000FFFF030004000000" + (step == 0 ? "0201" : signed ? "FFFF" : "3412")
                     });
                     if (s7 && step != -2) request.AsSpan(11, 2).CopyTo(reply.AsSpan(11));
-                    var altered = step == 1 && mode.StartsWith("write-") || step == 2 && mode.StartsWith("read-");
+                    if (s7 && step == -1 && mode.StartsWith("oversized"))
+                        BinaryPrimitives.WriteUInt16BigEndian(reply.AsSpan(25), 240);
+                    if (step == 0 && mode.StartsWith("oversized"))
+                    {
+                        Array.Resize(ref reply, 248);
+                        reply[3] = 248;
+                        reply[16] = 227;
+                        if (mode == "oversized-error") reply[17] = 0x81;
+                    }
+                    if (step == 0 && mode == "wrong-status-structure")
+                    {
+                        reply[17] = 0x81;
+                        reply[20] = 2;
+                    }
+                    var altered = step == 1 && mode.StartsWith("write-") || step == 2 && mode.StartsWith("read-")
+                        || step == 0 && (mode.StartsWith("oversized") || mode == "wrong-status-structure");
                     if (altered)
                     {
                         switch (mode)
@@ -165,6 +181,13 @@ public sealed class PlcRouteTests
         var server = Respond();
         await using var monitor = new PlcMonitor();
         await monitor.StartAsync(profile).WaitAsync(ct);
+        if (mode.StartsWith("oversized") || mode == "wrong-status-structure")
+        {
+            await server;
+            Assert.Equal(PlcState.Offline, monitor.State);
+            Assert.False(monitor.CanWrite(profile, row));
+            return;
+        }
         Assert.Equal("258", row.Value);
         Assert.Equal("Good", row.Quality);
         var result = await monitor.ConfirmAsync(monitor.Prepare(profile, row, signed ? "-1" : "4660")).WaitAsync(ct);

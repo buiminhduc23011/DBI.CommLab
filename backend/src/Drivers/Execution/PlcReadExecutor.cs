@@ -25,6 +25,7 @@ public sealed class PlcReadExecutor
 
         foreach (var pack in plan.Packs)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
                 var packResult = await adapter.ReadPackAsync(connection, pack, cancellationToken);
@@ -34,6 +35,7 @@ public sealed class PlcReadExecutor
                     results.Add(new ReadItemResult(item.Request.TagId, Decode(item.Address, pack, packResult), "Good", packResult.TimestampUtc));
                 }
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
             catch (Exception ex)
             {
                 driverRequestCount += 1;

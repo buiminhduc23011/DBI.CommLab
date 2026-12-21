@@ -1,7 +1,6 @@
 using Backend.Drivers;
 using Backend.Drivers.Parsing;
 using DBI.Drivers.Modbus.TCP;
-using Microsoft.Extensions.Hosting;
 
 namespace Backend.Drivers.Adapters;
 
@@ -21,10 +20,10 @@ public sealed class FluentModbusAdapter : IPlcAdapter
     private readonly bool _useMockMode;
     private readonly object _sync = new();
 
-    public FluentModbusAdapter(PlcAddressParser parser, IHostEnvironment environment)
+    public FluentModbusAdapter(PlcAddressParser parser, bool useMockMode = false)
     {
         _parser = parser;
-        _useMockMode = string.Equals(environment.EnvironmentName, "IntegrationTests", StringComparison.OrdinalIgnoreCase);
+        _useMockMode = useMockMode;
     }
 
     public string DriverKey => "fluentmodbus";
@@ -55,7 +54,8 @@ public sealed class FluentModbusAdapter : IPlcAdapter
 
             existing?.Dispose();
             var client = new ModbusTCPMaster(host, port);
-            client.Connect();
+            try { client.Connect(); }
+            catch { client.Dispose(); throw; }
             _clients[config.Id] = client;
         }
 

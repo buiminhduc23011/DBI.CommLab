@@ -10,7 +10,7 @@
     <PackageReference Include="DBI.Drivers.Delta.PLC" Version="1.1.2" />
     <PackageReference Include="DBI.Drivers.Modbus" Version="1.1.1" />
     <PackageReference Include="McpX" Version="0.6.0" />
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.7" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.34" />
     <PackageReference Include="Sharp7" Version="1.1.84" />
   </ItemGroup>
 

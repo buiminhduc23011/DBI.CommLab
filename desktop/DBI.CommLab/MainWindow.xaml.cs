@@ -16,11 +16,25 @@ namespace DBI.CommLab;
 /// </summary>
 public partial class MainWindow : Window
 {
-    public string PlcState { get; } = "Offline";
+    private readonly Runtime.PlcRuntime _plc = new();
+    public string PlcState => _plc.State.ToString();
+    private bool _closed;
 
     public MainWindow()
     {
         InitializeComponent();
         DataContext = this;
+        Closing += async (_, args) =>
+        {
+            if (_closed) return;
+            args.Cancel = true;
+            if (!IsEnabled) return;
+            IsEnabled = false;
+            await System.Windows.Threading.Dispatcher.Yield();
+            try { await _plc.DisposeAsync(); }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "PLC disconnect error"); }
+            _closed = true;
+            Close();
+        };
     }
 }

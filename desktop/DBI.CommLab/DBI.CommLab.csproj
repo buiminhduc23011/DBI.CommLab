@@ -11,4 +11,14 @@
     <Product>DBI.CommLab</Product>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- Reuse the actual adapter code without the legacy web host or its startup restore. -->
+    <Compile Include="../../backend/src/Drivers/**/*.cs" Link="Drivers/%(RecursiveDir)%(Filename)%(Extension)" />
+    <PackageReference Include="DBI.Drivers.Delta.PLC" Version="1.1.2" />
+    <PackageReference Include="DBI.Drivers.Modbus" Version="1.1.1" />
+    <PackageReference Include="McpX" Version="0.6.0" />
+    <PackageReference Include="Sharp7" Version="1.1.84" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
+  </ItemGroup>
+
 </Project>

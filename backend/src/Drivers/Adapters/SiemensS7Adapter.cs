@@ -35,6 +35,7 @@ public sealed class SiemensS7Adapter : IPlcAdapter
             var result = client.ConnectTo(host, rack, slot);
             if (result != 0)
             {
+                client.Disconnect();
                 throw new PlcDriverException($"Sharp7 connect failed: {client.ErrorText(result)}");
             }
 

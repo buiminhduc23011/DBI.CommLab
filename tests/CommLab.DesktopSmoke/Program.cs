@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows.Automation;
+using System.Net;
+using System.Net.Sockets;
+using Microsoft.Data.Sqlite;
 
 if (args.Length != 2 || args[0] != "--case" || args[1] != "startup")
 {
@@ -30,7 +33,28 @@ var temporary = Directory.CreateTempSubdirectory("commlab-smoke-").FullName;
 Process? process = null;
 try
 {
+    using var trap = new TcpListener(IPAddress.Loopback, 0);
+    trap.Start();
+    var db = Path.Combine(temporary, "data", "plc-test-studio.db");
+    Directory.CreateDirectory(Path.GetDirectoryName(db)!);
+    using (var sqlite = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = db, Pooling = false }.ToString()))
+    {
+        sqlite.Open();
+        using var command = sqlite.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE connections(id TEXT PRIMARY KEY, name TEXT, protocol TEXT, driver_key TEXT,
+                endpoint_json TEXT, status TEXT, created_at TEXT, updated_at TEXT);
+            INSERT INTO connections VALUES('trap','PLC','Modbus TCP','fluentmodbus',$endpoint,'connected','','');
+            """;
+        command.Parameters.AddWithValue("$endpoint", System.Text.Json.JsonSerializer.Serialize(new
+            { host = "127.0.0.1", port = ((IPEndPoint)trap.LocalEndpoint).Port }));
+        command.ExecuteNonQuery();
+        if (Version.Parse(sqlite.ServerVersion) < new Version(3, 50, 2)) throw new InvalidOperationException("Unsafe SQLite binary.");
+        Console.WriteLine($"SQLite {sqlite.ServerVersion} · isolated persisted connected fixture");
+    }
+    var before = File.ReadAllBytes(db);
     var start = new ProcessStartInfo(executable) { UseShellExecute = false, WorkingDirectory = temporary };
+    start.Environment["Storage__SqlitePath"] = db;
     start.Environment["DBI_COMMLAB_TEST_DATA"] = temporary;
     process = Process.Start(start) ?? throw new InvalidOperationException("Could not start desktop application.");
     var timeout = Stopwatch.StartNew();
@@ -55,6 +79,8 @@ try
     timeout.Restart();
     if (!process.CloseMainWindow() || !process.WaitForExit(closeLimit) || process.ExitCode != 0)
         throw new InvalidOperationException("Desktop application did not close cleanly.");
+    if (trap.Pending() || !before.SequenceEqual(File.ReadAllBytes(db)))
+        throw new InvalidOperationException("Startup reconnected or changed the legacy database.");
     Console.WriteLine($"PASS startup offline · open {launch} ms, close {timeout.ElapsedMilliseconds} ms");
     return 0;
 }

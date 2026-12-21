@@ -17,10 +17,10 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Compile Include="../Fixtures/ModbusSimulator.cs" Link="Fixtures/ModbusSimulator.cs" />
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../../backend/backend.csproj" />
     <ProjectReference Include="../../desktop/DBI.CommLab/DBI.CommLab.csproj" />
   </ItemGroup>
 

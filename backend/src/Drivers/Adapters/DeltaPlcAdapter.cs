@@ -38,7 +38,8 @@ public sealed class DeltaPlcAdapter : IPlcAdapter
 
             existing?.Dispose();
             var client = new DeltaClient(host, port, connectionType, unitId);
-            client.Connect();
+            try { client.Connect(); }
+            catch { client.Dispose(); throw; }
             _clients[config.Id] = client;
         }
 

@@ -109,8 +109,8 @@ public sealed class PlcReadExecutor
         {
             PlcValueDataType.Int16 => unchecked((short)result.Words[index]),
             PlcValueDataType.UInt16 => result.Words[index],
-            PlcValueDataType.Int32 => CombineWord32(result.Words, index, signed: true),
-            PlcValueDataType.UInt32 => CombineWord32(result.Words, index, signed: false),
+            PlcValueDataType.Int32 => unchecked((int)CombineWord32(result.Words, index)),
+            PlcValueDataType.UInt32 => CombineWord32(result.Words, index),
             PlcValueDataType.Float => WordArrayToFloat(result.Words, index),
             PlcValueDataType.Bool => result.Words[index] != 0,
             _ => result.Words[index]
@@ -140,15 +140,14 @@ public sealed class PlcReadExecutor
         };
     }
 
-    private static int CombineWord32(IReadOnlyList<ushort> words, int startIndex, bool signed)
+    private static uint CombineWord32(IReadOnlyList<ushort> words, int startIndex)
     {
         if (startIndex + 1 >= words.Count)
         {
             throw new PlcDriverException("Insufficient words for 32-bit decode.");
         }
 
-        var raw = (uint)((words[startIndex] << 16) | words[startIndex + 1]);
-        return signed ? unchecked((int)raw) : unchecked((int)raw);
+        return ((uint)words[startIndex] << 16) | words[startIndex + 1];
     }
 
     private static float WordArrayToFloat(IReadOnlyList<ushort> words, int startIndex)

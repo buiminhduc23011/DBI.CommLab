@@ -110,6 +110,31 @@ public class RuntimeLifecycleTests
         Assert.Equal((7, 6, 1, 37), Assert.Single(server.Writes));
     }
 
+    [Theory]
+    [InlineData("Int16", "-1", 65535, -1)]
+    [InlineData("Int16", "-32768", 32768, -1)]
+    [InlineData("UInt16", "65535", 65535, -1)]
+    [InlineData("Int32", "1", 0, 1)]
+    [InlineData("Int32", "65536", 1, 0)]
+    [InlineData("Int32", "-2", 65535, 65534)]
+    [InlineData("UInt32", "4294967295", 65535, 65535)]
+    [InlineData("Float", "1.5", 16320, 0)]
+    [InlineData("Float", "1", 16256, 0)]
+    public async Task ModbusWireWordsAndReadbackMatchType(string type, string value, int first, int second)
+    {
+        await using var server = new ModbusSimulator();
+        server.Words[2] = 231;
+        await using var runtime = new PlcRuntime();
+        var gen = await runtime.ConnectAsync(Config(server.Port));
+        var response = await runtime.WriteAsync(gen, new("40002", type, [value]));
+        Assert.True(response.Success, response.Error);
+        Assert.Equal((7, second == -1 ? 6 : 16, 1, second == -1 ? first : 2), Assert.Single(server.Writes));
+        Assert.Equal(first, server.Words[1]);
+        Assert.Equal(second == -1 ? 231 : second, server.Words[2]);
+        var read = await runtime.ReadAsync(gen, [new("value", "40002", type)]);
+        Assert.Equal(value, Convert.ToString(Assert.Single(read.Items).Value, System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     [Fact]
     public async Task FailureAndPreCancellationDoNotRetainSession()
     {

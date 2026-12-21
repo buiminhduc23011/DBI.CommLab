@@ -1,6 +1,7 @@
 using Backend.Drivers;
 using Backend.Drivers.Parsing;
 using DBI.Drivers.Modbus.TCP;
+using System.Globalization;
 
 namespace Backend.Drivers.Adapters;
 
@@ -127,7 +128,7 @@ public sealed class FluentModbusAdapter : IPlcAdapter
             }
             else
             {
-                var words = request.Values.Select(ParseWord).ToArray();
+                var words = EncodeWords(normalized.DataType, request.Values);
                 if (words.Length == 1)
                 {
                     client.WriteSingleRegister(unitId, (uint)normalized.StartUnit, words[0]);
@@ -184,10 +185,7 @@ public sealed class FluentModbusAdapter : IPlcAdapter
             _ => throw new PlcDriverException($"Unsupported mock word area '{normalized.MemoryArea}'.")
         };
 
-        for (var i = 0; i < values.Count; i++)
-        {
-            wordTarget[normalized.StartUnit + i] = ParseWord(values[i]);
-        }
+        EncodeWords(normalized.DataType, values).CopyTo(wordTarget, normalized.StartUnit);
     }
 
     private static PackExecutionResult ReadBits(ModbusTCPMaster client, byte unitId, ReadPack pack)
@@ -251,13 +249,28 @@ public sealed class FluentModbusAdapter : IPlcAdapter
         };
     }
 
-    private static ushort ParseWord(string value)
+    private static ushort[] EncodeWords(PlcValueDataType type, IReadOnlyList<string> values)
     {
-        if (!ushort.TryParse(value, out var parsed))
+        var width = PlcDataTypeParser.GetWordCount(type);
+        var words = new ushort[checked(values.Count * width)];
+        var index = 0;
+        var culture = CultureInfo.InvariantCulture;
+        foreach (var value in values)
         {
-            throw new PlcDriverException($"Cannot parse word value '{value}'.");
+            uint bits = type switch
+            {
+                PlcValueDataType.Int16 => unchecked((ushort)short.Parse(value, culture)),
+                PlcValueDataType.UInt16 => ushort.Parse(value, culture),
+                PlcValueDataType.Int32 => unchecked((uint)int.Parse(value, culture)),
+                PlcValueDataType.UInt32 => uint.Parse(value, culture),
+                PlcValueDataType.Float when float.TryParse(value, NumberStyles.Float, culture, out var f) && float.IsFinite(f)
+                    => BitConverter.SingleToUInt32Bits(f),
+                _ => throw new PlcDriverException($"Invalid {type} register value.")
+            };
+            // Match PlcReadExecutor: most significant register first.
+            if (width == 2) words[index++] = (ushort)(bits >> 16);
+            words[index++] = (ushort)bits;
         }
-
-        return parsed;
+        return words;
     }
 }

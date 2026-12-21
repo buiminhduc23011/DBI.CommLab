@@ -20,11 +20,13 @@ Cây hiển thị tối đa 8 cấp. Với topic sâu hơn, nhãn cuối gộp c
 
 ## Gửi có chủ đích
 
-Chọn nút chỉ dùng để nhóm sẽ bỏ chọn bản tin cũ. Khi không có bản tin trong lịch sử hoặc topic chứa ký tự điều khiển, hộp gửi để trống đích. Chọn topic bằng tên đầy đủ rồi kiểm tra lại trước khi gửi.
+Chọn nút chỉ dùng để nhóm sẽ bỏ chọn bản tin cũ. Khi không có bản tin trong lịch sử hoặc topic chứa ký tự điều khiển, hộp gửi để trống đích. Di chuột trên tên topic để kiểm tra đường dẫn chính xác. Ô **Exact topic** trong hộp gửi và xác nhận xóa hiển thị khoảng trắng cùng mọi ký tự ngoài ASCII in được theo mã UTF-16. Ví dụ, ký tự vô hình U+200B hiện thành `\u200B`, còn chuỗi sáu ký tự có dấu gạch ngược thật hiện thành `\\u200B`. Chỉnh tên gốc trong ô **Topic**. Ứng dụng không diễn giải chuỗi escape do bạn gõ, không đổi chuẩn Unicode và gửi đúng byte UTF-8 của tên gốc.
 
 Mở **Publish…** trong tab đích. Kiểm tra broker, host, cổng, phiên bản, TLS, client ID và topic. Dùng topic cụ thể như `lab/test/echo`. Text và JSON mã hóa UTF-8, giữ nguyên chuỗi, khoảng trắng và thứ tự trường. HEX chấp nhận cặp chữ số hex liền nhau hoặc các byte cách nhau bởi khoảng trắng. Chọn QoS 0, 1 hoặc 2. **Retain** mặc định tắt. Chỉ chọn **Publish** sau khi kiểm tra lại.
 
 Gửi bản tin rỗng có Retain sẽ **xóa bản retained trên broker**. Ứng dụng yêu cầu xác nhận riêng. **Cancel**, đóng hộp thoại, sai định dạng hoặc thay phiên trong lúc xác nhận đều không gửi. Nếu kết quả chưa rõ, kiểm tra bằng subscriber độc lập. Ứng dụng không tự gửi lại.
+
+JSON được kiểm tra tuần tự trên toàn payload. Khi tài liệu lồng sâu hoặc việc thụt dòng làm vượt độ dài trang, trình xem giữ văn bản gốc. Các trang Text/JSON luôn chứa trọn ký tự UTF-8. HEX chia theo byte. Bộ đếm **Resets** đếm mỗi lần chuyển sang kết nối MQTT đã nhận CONNACK thành công, kể cả khi tab ẩn hoặc Pause. Lần kết nối đầu tiên và lần thử thất bại không được tính. Clear history đặt lại mốc đếm.
 
 ## Đo cửa sổ đang nhận dữ liệu
 

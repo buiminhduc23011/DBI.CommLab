@@ -21,6 +21,7 @@ public sealed partial class MqttSession : IAsyncDisposable
     private sealed class Link(long generation, CancellationToken lifetime) : IDisposable
     {
         public readonly long Generation = generation;
+        public readonly CancellationToken Lifetime = lifetime;
         public readonly BoundedMqttAdapter Adapter = new();
         public readonly CancellationTokenSource End = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
         public readonly TaskCompletionSource<MqttResult> Lost = new(TaskCreationOptions.RunContinuationsAsynchronously);

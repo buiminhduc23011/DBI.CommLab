@@ -129,6 +129,32 @@ public sealed class MqttInspectorFeedTests
     }
 
     [Fact]
+    public void ConnectionTransitionsCountEvenWithoutReadsAndIgnoreSkippedAttempts()
+    {
+        var feed = new InspectorFeed(_inbox);
+        _inbox.Begin(2);
+        Send("a");
+        feed.Drain();
+        Assert.Equal(0, feed.Resets);
+        feed.Paused = true;
+        _inbox.Begin(3);
+        _inbox.Begin(5);
+        _inbox.Begin(9);
+        feed.Paused = false;
+        feed.Drain();
+        Assert.Equal(3, feed.Resets);
+        Assert.Equal(0, feed.Gaps);
+        _inbox.Begin(12);
+        feed.Clear();
+        Assert.Equal(0, feed.Resets);
+        _inbox.Begin(17);
+        _inbox.Begin(18);
+        feed.RefreshVisible();
+        Assert.Equal(2, feed.Resets);
+        Assert.Equal(0, feed.Gaps);
+    }
+
+    [Fact]
     public void LatestRemainsHistoricalOnReconnectUntilThatTopicPublishesAgain()
     {
         _inbox.Begin(1);

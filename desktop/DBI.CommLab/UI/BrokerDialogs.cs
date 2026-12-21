@@ -34,17 +34,17 @@ internal static class BrokerDialogs
                 ClientId = client.Text, Tls = tls.IsChecked == true, Reconnect = retry.IsChecked == true
             };
             if (next.Error != null) return next.Error;
-            if (!PlainTarget(next.Name) || !PlainTarget(next.ClientId))
-                return "Remove hidden direction and control characters from broker name and client ID.";
+            if (!PlainTarget(next.Name) || !PlainTarget(next.ClientId) || !PlainTarget(next.Host))
+                return "Remove hidden or control characters from the broker name, host and client ID.";
             return existing.Any(b => b.Id != before.Id && b.ClientId == next.ClientId)
                 ? "Choose a unique MQTT client ID." : null;
         };
         return dialog.ShowDialog() == true ? next : null;
     }
 
-    private static bool PlainTarget(string text) => PayloadCodec.Visible(text, true) == text;
+    private static bool PlainTarget(string text) => PayloadCodec.Visible(text, true) == text.Replace(@"\", @"\\");
     private static string Target(BrokerProfile broker) =>
-        PayloadCodec.Visible($"{broker.Name} · {broker.Endpoint} · {broker.ClientId}", true);
+        $"{PayloadCodec.Visible(broker.Name, true)} · {PayloadCodec.Visible(broker.Endpoint, true)} · {PayloadCodec.Visible(broker.ClientId, true)}";
 
     public static Task<MqttResult>? Connect(Window owner, BrokerProfile broker, MqttSession session)
     {
@@ -72,7 +72,16 @@ internal static class BrokerDialogs
     {
         var generation = session.Status.Generation;
         var dialog = new Dialog(owner, "Publish message", Target(broker), "Publish", width: 540);
-        var destination = dialog.Input("Topic", "PublishTopic", topic != null && PlainTarget(topic) ? topic : "", true);
+        var destination = dialog.Input("Topic", "PublishTopic", topic != null && !topic.Any(char.IsControl) ? topic : "", true);
+        var exact = Controls.Text(PayloadCodec.Exact(destination.Text), "Ink", 13).Id("ExactTopic");
+        exact.FontFamily = new FontFamily("Consolas");
+        exact.TextWrapping = TextWrapping.Wrap;
+        dialog.Fields.Children.Add(Controls.Text("Exact topic · escaped", "Muted", 12));
+        dialog.Fields.Children.Add(new ScrollViewer
+        {
+            Content = exact, MaxHeight = 80, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        });
+        destination.TextChanged += (_, _) => exact.Text = PayloadCodec.Exact(destination.Text);
         var format = dialog.Field("Format", "PublishMode",
             new ComboBox { ItemsSource = Enum.GetNames<PayloadMode>(), SelectedIndex = 0 });
         var input = dialog.Field("Payload", "PublishText", new TextBox
@@ -87,8 +96,8 @@ internal static class BrokerDialogs
         PublishRequest? request = null;
         dialog.Validate = () =>
         {
-            if (!PlainTarget(destination.Text))
-                return "Remove control and direction characters from the destination.";
+            if (destination.Text.Any(char.IsControl))
+                return "Remove control characters from the destination.";
             try
             {
                 request = PublishRequest.Prepare(session, broker, Draft());
@@ -100,7 +109,7 @@ internal static class BrokerDialogs
         if (dialog.ShowDialog() != true || request == null) return null;
         var confirm = request.DeletesRetained;
         if (confirm && !Dialog.Confirm(owner, "Delete retained message",
-                $"This empty payload will delete the retained message.\n\n{Target(broker)}\n\nTopic  “{destination.Text}”\nQoS {qos.SelectedIndex} · Retain · 0 B",
+                $"This empty payload will delete the retained message.\n\n{Target(broker)}\n\nExact topic  “{PayloadCodec.Exact(destination.Text)}”\nQoS {qos.SelectedIndex} · Retain · 0 B",
                 "Delete retained")) return null;
         return request.SendAsync(session, broker, Draft(), confirm, CancellationToken.None);
     }

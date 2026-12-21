@@ -138,6 +138,48 @@ internal static class MqttSmoke
             "Wrong target, QoS, duplicate or bytes on the wire");
     }
 
+    public static async Task Targets(string executable)
+    {
+        await using var server = await StartAsync();
+        using var app = new DesktopApp(executable);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var token = timeout.Token;
+        var profile = Profile(server);
+        new WorkspaceStore(app.Root).Save(new() { Brokers = [profile] });
+        app.Open();
+        app.Invoke("Open:A");
+        Connect(app, profile, "lab/#");
+        using var source = await server.Peer("fixture", V5, token);
+        foreach (var (topic, exact) in new[]
+        {
+            ("lab/\u200Bspeed", @"lab/\u200Bspeed"),
+            (@"lab/\u200Bspeed", @"lab/\\u200Bspeed"),
+            ("lab/Động cơ", @"lab/\u0110\u1ED9ng\u0020c\u01A1")
+        })
+        {
+            await Send(source, topic, "v"u8.ToArray(), 1, false, token);
+            Select(app, "Topics:A", topic);
+            ExpectPayload(app, "A", "v");
+            app.Invoke("Publish:A");
+            app.RequireName("ExactTopic", exact);
+            Require(Value(app.Find("PublishTopic")) == topic, "Topic changed during selection");
+            app.SetText("PublishTopic", "lab/speed");
+            app.RequireName("ExactTopic", "lab/speed");
+            app.SetText("PublishTopic", topic);
+            app.RequireName("ExactTopic", exact);
+            Toggle(app, "PublishRetain");
+            app.Invoke("Accept");
+            Contains(app, "DialogMessage", "delete");
+            Contains(app, "DialogMessage", exact);
+            app.Invoke("Accept");
+            app.WaitGone("Modal");
+            app.Wait(() => server.Sends.Any(x => x.Id == profile.ClientId && x.Topic == topic && x.Retain && x.Length == 0),
+                "Wrong retained deletion target");
+        }
+        Require(server.Sends.Count(x => x.Id == profile.ClientId) == 3, "Unexpected publish count");
+        app.Close();
+    }
+
     public static async Task Run(string executable)
     {
         await using var server = await StartAsync();

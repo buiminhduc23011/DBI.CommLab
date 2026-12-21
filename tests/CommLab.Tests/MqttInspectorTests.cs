@@ -32,6 +32,66 @@ public sealed class MqttInspectorTests
     }
 
     [Fact]
+    public void DestinationIsUnambiguousEvenWhenDistinctUtf8NamesRenderIdentically()
+    {
+        foreach (var code in new[] { 0x200B, 0xFEFF, 0x2060, 0x200D, 0x034F, 0x115F, 0x3164, 0xFE0F, 0xE0123 })
+        {
+            var raw = "lab/motor/" + char.ConvertFromUtf32(code) + "speed";
+            Assert.Null(TopicRules.NameError(raw));
+            var shown = PayloadCodec.Visible(raw, true);
+            Assert.NotEqual(raw, shown);
+            Assert.NotEqual(shown, PayloadCodec.Visible(shown, true));
+        }
+        Assert.Equal(@"lab/\u200Bspeed", PayloadCodec.Visible("lab/\u200Bspeed", true));
+        Assert.Equal(@"lab/\\u200Bspeed", PayloadCodec.Visible(@"lab/\u200Bspeed", true));
+        const string unicode = "lab/Động cơ/🔧";
+        Assert.Equal(unicode, PayloadCodec.Visible(unicode, true));
+    }
+
+    [Theory]
+    [InlineData(63)]
+    [InlineData(64)]
+    [InlineData(65)]
+    [InlineData(80)]
+    [InlineData(2048)]
+    [InlineData(MqttLimits.PayloadBytes / 2)]
+    public void BalancedJsonWithinByteBudgetIsValidEvenWhenDeep(int depth)
+    {
+        var json = new string('[', depth) + new string(']', depth);
+        var bytes = Encoding.UTF8.GetBytes(json);
+        var item = Received(bytes);
+        var page = PayloadCodec.View(item, PayloadMode.JSON);
+        Assert.Null(page.Error);
+        Assert.StartsWith("[", page.Text);
+        if (depth >= 64) Assert.Equal(json[..Math.Min(json.Length, PayloadCodec.PageBytes)], page.Text);
+        Assert.Equal(bytes, PayloadCodec.Encode(PayloadMode.JSON, json));
+        Assert.Throws<ArgumentException>(() => PayloadCodec.Encode(PayloadMode.JSON, json[..^1]));
+        Assert.Contains("Invalid JSON", PayloadCodec.View(Received(bytes[..^1]), PayloadMode.JSON).Error);
+    }
+
+    [Theory]
+    [InlineData("đ")]
+    [InlineData("箱")]
+    [InlineData("🔧")]
+    public void FinalScalarCrossingPageDoesNotCreateAnEmptyTextPage(string scalar)
+    {
+        foreach (int n in new[] { 1, 2, 3 })
+        foreach (int prefix in Enumerable.Range(1, Encoding.UTF8.GetByteCount(scalar) - 1))
+        foreach (string suffix in new[] { "", "Z" })
+        {
+            var text = new string('a', PayloadCodec.PageBytes * n - prefix) + scalar + suffix;
+            var item = Received(Encoding.UTF8.GetBytes(text));
+            var last = PayloadCodec.View(item, PayloadMode.Text, int.MaxValue);
+            Assert.Equal(n + suffix.Length, last.Count);
+            Assert.Equal(last.Count - 1, last.Index);
+            Assert.NotEmpty(last.Text);
+            Assert.Equal(text, string.Concat(Enumerable.Range(0, last.Count)
+                .Select(i => PayloadCodec.View(item, PayloadMode.Text, i).Text)));
+            Assert.Equal(n + 1, PayloadCodec.View(item, PayloadMode.HEX).Count);
+        }
+    }
+
+    [Fact]
     public void JsonVerifiesSyntaxAndPreservesSourceBytesForSending()
     {
         const string json = " { \"đèn\": [false, {\"object\": null, \"n\": 1.2000e1}],\"x\":2,\"x\":3 }\n";

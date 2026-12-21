@@ -28,14 +28,21 @@ public static class PayloadCodec
         catch (EncoderFallbackException) { throw new ArgumentException("Invalid UTF-8 text."); }
     }
 
-    private static void CheckJson(ReadOnlySpan<byte> bytes)
+    private static bool CheckJson(ReadOnlySpan<byte> bytes)
     {
         try
         {
-            var reader = new Utf8JsonReader(bytes);
+            // Every level needs at least its opening and closing delimiter.
+            // Validate iteratively, even when the indented form would be enormous.
+            var reader = new Utf8JsonReader(bytes, new JsonReaderOptions { MaxDepth = MqttLimits.PayloadBytes / 2 });
+            long indent = 0;
             while (reader.Read())
+            {
+                indent += 2L * reader.CurrentDepth;
                 if (reader.ValueIsEscaped && reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName)
                     _ = reader.GetString(); // Includes surrogate-pair validation.
+            }
+            return indent <= PageBytes;
         }
         catch (JsonException e)
         {
@@ -77,6 +84,12 @@ public static class PayloadCodec
         if (!item.Complete) return new("", 0, 1, $"Payload not stored · {item.Length:N0} B exceeds 512 KiB.");
         var data = item.Payload.Span;
         var count = Math.Max(1, (data.Length + PageBytes - 1) / PageBytes);
+        if (mode != PayloadMode.HEX && count > 1)
+        {
+            int start = (count - 1) * PageBytes;
+            while (start < data.Length && (data[start] & 0xc0) == 0x80) start++;
+            if (start == data.Length) count--;
+        }
         page = Math.Clamp(page, 0, count - 1);
         int first = page * PageBytes, last = Math.Min(data.Length, first + PageBytes);
         if (mode == PayloadMode.HEX)
@@ -97,8 +110,7 @@ public static class PayloadCodec
             Utf8.GetCharCount(data);
             if (mode == PayloadMode.JSON)
             {
-                CheckJson(data);
-                if (count == 1)
+                if (CheckJson(data) && count == 1)
                 {
                     using var document = JsonDocument.Parse(item.Payload);
                     var pretty = JsonSerializer.Serialize(document.RootElement, Pretty);
@@ -114,22 +126,42 @@ public static class PayloadCodec
         catch (ArgumentException e) { return new("", 0, 1, e.Message); }
     }
 
-    // Control characters must not replace, reorder or hide the target in a dialog.
-    public static string Visible(string input, bool oneLine = false)
+    // The exact form distinguishes any two UTF-16 strings, even if a particular
+    // font would draw identical glyphs. It is for display only, never reparsed.
+    public static string Exact(string input) => Escape(input, true, true);
+    public static string Visible(string input, bool oneLine = false) => Escape(input, oneLine, false);
+
+    private static string Escape(string input, bool oneLine, bool exact)
     {
         StringBuilder? result = null;
         for (int i = 0; i < input.Length; i++)
         {
             var c = input[i];
-            bool escape = char.IsControl(c) && (oneLine || c is not ('\t' or '\n' or '\r')) ||
-                c is '\u061c' or '\u200e' or '\u200f' or >= '\u2028' and <= '\u202e' or >= '\u2066' and <= '\u2069';
-            if (escape)
+            if (oneLine && c == '\\')
+            {
+                result ??= new StringBuilder(input[..i]);
+                result.Append(@"\\");
+                continue;
+            }
+            if (exact ? c is < '!' or > '~' : Hidden(c, oneLine))
             {
                 result ??= new StringBuilder(input[..i]);
                 result.Append(@"\u").Append(((int)c).ToString("X4"));
+            }
+            else if (!exact && c == '\uDB40' && i + 1 < input.Length && char.IsLowSurrogate(input[i + 1]))
+            {
+                // Supplementary variation selectors and Unicode tags.
+                result ??= new StringBuilder(input[..i]);
+                result.Append(@"\uDB40\u").Append(((int)input[++i]).ToString("X4"));
             }
             else result?.Append(c);
         }
         return result?.ToString() ?? input;
     }
+
+    private static bool Hidden(char c, bool oneLine) =>
+        char.IsControl(c) && (oneLine || c is not ('\t' or '\n' or '\r')) ||
+        char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format ||
+        c is '\u034F' or '\u115F' or '\u1160' or '\u3164' or '\uFFA0' or '\u2028' or '\u2029'
+            or >= '\u180B' and <= '\u180F' or >= '\uFE00' and <= '\uFE0F';
 }

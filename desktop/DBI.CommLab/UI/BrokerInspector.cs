@@ -11,7 +11,7 @@ internal partial class BrokerPanel
     {
         public string Key => Row.Path;
         public string Label => Row.Segment.Length == 0 ? "(empty)" : PayloadCodec.Visible(Row.Segment, true);
-        public string Full => PayloadCodec.Visible(Key, true);
+        public string Full => PayloadCodec.Exact(Key);
         public string Arrow => Row.Expanded ? "▼" : "▶";
         public Thickness Indent => new(Row.Depth * 11, 0, 0, 0);
         public Visibility Expandable => Row.Branch ? Visibility.Visible : Visibility.Hidden;
@@ -130,6 +130,7 @@ internal partial class BrokerPanel
         if (_preview?.Sequence != current?.Sequence) _page = 0;
         _preview = (topic, current?.Sequence, _feed.Pinned, _mode, _page, previous);
         SelectedTopic.Text = topic == null ? "Select a topic" : PayloadCodec.Visible(topic, true);
+        SelectedTopic.ToolTip = topic == null ? null : PayloadCodec.Exact(topic);
         Latest.Content = previous ? "Previous session" : _feed.Pinned != null ? "Back to latest" : "Latest";
         Latest.ToolTip = "Follow the latest message on this topic";
         Latest.SetResourceReference(ForegroundProperty, previous ? "Warning" : "Accent");

@@ -391,6 +391,26 @@ public sealed class MqttProtocolExchangeTests : IAsyncDisposable
     }
 
     [Theory]
+    [InlineData(0x82, MqttCode.Cancelled)]
+    [InlineData(0xa2, MqttCode.Cancelled)]
+    [InlineData(0x32, MqttCode.Uncertain)]
+    public async Task DisconnectWhileAwaitingAcknowledgementIsNotACommandTimeout(int header, MqttCode expected)
+    {
+        var stream = await Open();
+        var command = header switch
+        {
+            0x82 => _session.SubscribeAsync(new("a", 1), Ct),
+            0xa2 => _session.UnsubscribeAsync("a", Ct),
+            _ => _session.PublishAsync(_session.Status.Generation, "a", new byte[] { 7 }, 1, false, Ct)
+        };
+        await Packet(stream, (byte)header, Ct);
+        await _session.DisconnectAsync().WaitAsync(Ct);
+        Assert.Equal(expected, (await command).Code);
+        Assert.Equal(MqttState.Disconnected, _session.Status.State);
+        Assert.False(_listener.Pending());
+    }
+
+    [Theory]
     [InlineData("A2", "B003")]
     [InlineData("82", "9003")]
     public async Task InvalidAcknowledgementAlwaysReachesThePendingCommand(string operation, string header)

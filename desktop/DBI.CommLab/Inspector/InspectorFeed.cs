@@ -11,7 +11,8 @@ internal sealed class InspectorFeed
     public string? Selected { get; private set; }
     public long? Pinned { get; private set; }
     public long Gaps { get; private set; }
-    public long Resets { get; private set; }
+    private long _resetBaseline;
+    public long Resets => _inbox.Position.Resets - _resetBaseline;
     public long Backlog => _inbox.Tail.Sequence - _cursor.Sequence;
     public MqttEvent? Current => Selected == null ? null : Pinned == null ? History.Latest(Selected) :
         History.For(Selected).FirstOrDefault(x => x.Sequence == Pinned);
@@ -27,7 +28,6 @@ internal sealed class InspectorFeed
     {
         if (Paused || _cursor == _inbox.Tail) return;
         var batch = _inbox.Read(_cursor);
-        if (batch.Reset && _cursor.Generation != 0) Resets++;
         Gaps += batch.Missing;
         foreach (var message in batch.Items) History.Add(message);
         _cursor = batch.Next;
@@ -57,9 +57,9 @@ internal sealed class InspectorFeed
 
     public void Clear()
     {
-        _cursor = _inbox.Tail;
+        (_cursor, _resetBaseline) = _inbox.Position;
         History.Clear();
-        Gaps = Resets = 0;
+        Gaps = 0;
         Selected = null;
         Pinned = null;
     }

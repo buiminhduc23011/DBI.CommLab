@@ -36,7 +36,7 @@ public sealed class MqttInbox
     private readonly Guid _id = Guid.NewGuid();
     private readonly MqttEvent?[] _ring = new MqttEvent[MqttLimits.Events];
     private int _count, _bytes;
-    private long _generation, _sequence, _receivedBytes, _evicted, _evictedBytes, _oversize, _oversizeBytes;
+    private long _generation, _sequence, _receivedBytes, _evicted, _evictedBytes, _oversize, _oversizeBytes, _resets;
 
     public InboxStats Stats
     {
@@ -48,12 +48,18 @@ public sealed class MqttInbox
 
     public MqttCursor Tail { get { lock (_gate) return new(_id, _generation, _sequence); } }
 
+    internal (MqttCursor Cursor, long Resets) Position
+    {
+        get { lock (_gate) return (new(_id, _generation, _sequence), _resets); }
+    }
+
     internal void Begin(long generation)
     {
         lock (_gate)
         {
             if (generation <= _generation) throw new InvalidOperationException("Expected a fresh MQTT generation.");
             while (_count != 0) DropFirst();
+            if (_generation != 0) _resets++;
             _generation = generation;
         }
     }

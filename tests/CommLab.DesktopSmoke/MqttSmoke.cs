@@ -455,7 +455,7 @@ internal static class MqttSmoke
         Console.WriteLine("Reconnect during retained confirmation · no replay · latest/previous · empty/oversize · paging · offline edit");
     }
 
-    public static async Task CrossProtocol(string executable)
+    public static async Task CrossProtocol(string executable, bool packaged = false)
     {
         await using var plc = new ModbusSimulator();
         await using var a = await StartAsync();
@@ -470,6 +470,7 @@ internal static class MqttSmoke
         var store = new WorkspaceStore(app.Root);
         store.Save(new() { Profiles = [station], Brokers = [plant, bench] });
         app.Open();
+        if (packaged) PackageChecks.CheckModules(app.Process, executable);
         app.Resize(1280, 800);
         Require(plc.Connections == 0 && a.Connections.IsEmpty && b.Connections.IsEmpty, "Startup network");
         app.Invoke("Start");
@@ -576,6 +577,7 @@ internal static class MqttSmoke
         Save(app);
         app.Close();
         app.Open();
+        if (packaged) PackageChecks.CheckModules(app.Process, executable);
         app.RequireSideBySide("View:plc:drive", "View:A");
         app.RequireName("PlcStatus", "Offline");
         app.RequireName("BrokerState:A", "Disconnected");

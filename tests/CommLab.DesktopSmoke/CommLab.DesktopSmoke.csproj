@@ -4,6 +4,7 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
+    <RuntimeFrameworkVersion Condition="'$(RuntimeIdentifier)' == 'win-x64'">10.0.16</RuntimeFrameworkVersion>
     <ApplicationManifest>../../desktop/DBI.CommLab/app.manifest</ApplicationManifest>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -12,6 +13,7 @@
   <ItemGroup>
     <Compile Include="../Fixtures/ModbusSimulator.cs" Link="ModbusSimulator.cs" />
     <Compile Include="../Fixtures/MqttBroker.cs" Link="MqttBroker.cs" />
+    <Compile Include="../Fixtures/PackageChecks.cs" Link="PackageChecks.cs" />
     <PackageReference Include="MQTTnet.Server" Version="5.1.0.1559" />
     <ProjectReference Include="../../desktop/DBI.CommLab/DBI.CommLab.csproj" />
   </ItemGroup>

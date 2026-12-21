@@ -20,6 +20,7 @@
     <Using Include="Xunit" />
     <Compile Include="../Fixtures/ModbusSimulator.cs" Link="Fixtures/ModbusSimulator.cs" />
     <Compile Include="../Fixtures/MqttBroker.cs" Link="Fixtures/MqttBroker.cs" />
+    <Compile Include="../Fixtures/PackageChecks.cs" Link="Fixtures/PackageChecks.cs" />
     <None Include="../Fixtures/mqtt-tls.py" Link="mqtt-tls.py" CopyToOutputDirectory="PreserveNewest" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Using Include="Microsoft.Extensions.Configuration" />

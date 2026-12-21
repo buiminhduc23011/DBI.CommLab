@@ -104,8 +104,7 @@ internal static class WorkspaceSmoke
         Require(app.Process.CloseMainWindow(), "Discard close declined");
         ((System.Windows.Automation.InvokePattern)app.Find("Discard").GetCurrentPattern(
             System.Windows.Automation.InvokePattern.Pattern)).Invoke();
-        Require(app.Process.WaitForExit(10000) && app.Process.ExitCode == 0, "Discard exit");
-        app.Process.Dispose();
+        app.VerifyClosed();
         var previous = store.LoadLayout(store.Load());
         Require(previous.Layout.IsSplit && previous.Layout.All.Count() == 2 && previous.Warning == null,
             "Autosave persisted discarded deletion");

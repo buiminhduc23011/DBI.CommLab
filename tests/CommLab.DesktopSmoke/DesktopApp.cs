@@ -8,9 +8,10 @@ using System.Windows.Media.Imaging;
 
 internal sealed class DesktopApp(string executable) : IDisposable
 {
-    private Process? _process;
+    private OwnedDesktop? _tree;
     public string Root { get; } = Directory.CreateTempSubdirectory("commlab-desktop-").FullName;
-    public Process Process => _process ?? throw new InvalidOperationException("No app.");
+    public OwnedDesktop Tree => _tree ?? throw new InvalidOperationException("No app.");
+    public Process Process => Tree.Process;
     public AutomationElement Window => AutomationElement.FromHandle(Process.MainWindowHandle);
     public static string Screens => Path.GetFullPath(Path.Combine("artifacts", "screenshots"));
 
@@ -24,7 +25,8 @@ internal sealed class DesktopApp(string executable) : IDisposable
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, WorkingDirectory = Root };
         start.Environment["Storage__SqlitePath"] = Path.Combine(Root, "legacy.db");
         start.Environment["DBI_COMMLAB_TEST_DATA"] = Root;
-        _process = Process.Start(start) ?? throw new InvalidOperationException("Process did not start.");
+        if (_tree != null) throw new InvalidOperationException("Previous window is still owned.");
+        _tree = OwnedDesktop.Start(start);
         Wait(() =>
         {
             Process.Refresh();
@@ -41,20 +43,19 @@ internal sealed class DesktopApp(string executable) : IDisposable
     {
         Wait(() => Window.Current.IsEnabled && Maybe("Modal") == null, "Window still busy on close");
         Require(Process.CloseMainWindow(), "Close was declined");
-        Require(Process.WaitForExit(10000), "Window did not exit after close");
-        Require(Process.ExitCode == 0, $"Window exit code {Process.ExitCode}");
-        Process.Dispose();
-        _process = null;
+        VerifyClosed();
+    }
+
+    public void VerifyClosed()
+    {
+        Tree.VerifyExit();
+        Tree.Dispose();
+        _tree = null;
     }
 
     public void Dispose()
     {
-        if (_process is { HasExited: false })
-        {
-            _process.Kill(entireProcessTree: true);
-            _process.WaitForExit();
-        }
-        _process?.Dispose();
+        _tree?.Dispose();
         Directory.Delete(Root, recursive: true);
     }
 

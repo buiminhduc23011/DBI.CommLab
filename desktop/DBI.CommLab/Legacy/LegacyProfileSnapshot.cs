@@ -125,7 +125,8 @@ public static class LegacyProfileSnapshot
                     var address = row.Address.Trim();
                     if (!rows.Add(row.Id) || string.IsNullOrWhiteSpace(row.Id) || string.IsNullOrWhiteSpace(row.TagName) ||
                         string.IsNullOrWhiteSpace(row.LastUpdate) || address.Length == 0 ||
-                        !(char.IsAsciiLetter(address[0]) || p.Protocol == "Modbus TCP" && address.Length is 5 or 6 && address.All(char.IsAsciiDigit)) ||
+                        !(char.IsAsciiLetter(address[0]) || p.Protocol == "Modbus TCP" && address.Length is 5 or 6 &&
+                            address.All(char.IsAsciiDigit) && NumericArea(int.Parse(address, CultureInfo.InvariantCulture)) != null) ||
                         row.DataType is not ("Bool" or "Int16" or "UInt16" or "Int32" or "UInt32" or "Float") ||
                         row.RwMode is not ("R" or "W")) throw new JsonException("Invalid watch row.");
                 }
@@ -203,12 +204,11 @@ public static class LegacyProfileSnapshot
                 throw new JsonException("Invalid legacy address.");
             return text;
         }
-        if (protocol == "Modbus TCP" && text.Length is 5 or 6 && (v2 || area is null))
+        if (protocol == "Modbus TCP" && text.Length is 5 or 6)
         {
-            var actual = NumericArea(int.Parse(text, CultureInfo.InvariantCulture))
-                ?? throw new JsonException("Modbus address outside standard regions.");
-            if (area != null && actual != area) throw new JsonException("Modbus area conflicts with v2 address.");
-            return text;
+            var actual = NumericArea(int.Parse(text, CultureInfo.InvariantCulture));
+            if (actual != null && (area is null || actual == area)) return text;
+            if (v2 || area is null) throw new JsonException("Invalid or conflicting Modbus address.");
         }
         if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var number))
             throw new JsonException("Invalid address number.");

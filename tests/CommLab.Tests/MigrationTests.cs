@@ -595,6 +595,52 @@ public sealed class MigrationTests : IDisposable
     }
 
     [Fact]
+    public void V1CanonicalWithMatchingHintPreservesOriginalDigitsInBothShapes()
+    {
+        SeedLegacy(DatabaseFile);
+        foreach (var (number, area) in new[] { ("000001", "COIL"), ("010001", "DI"), ("030001", "IR"), ("040001", "HR") })
+        foreach (bool nested in new[] { true, false })
+        {
+            var raw = V1.Replace("\"area\":\"COIL\",\"address\":1", $"\"area\":\"{area}\",\"address\":\"{number}\"");
+            if (nested) raw = raw.Replace("\"registers\":", "\"watchTables\":[{\"registers\":").TrimEnd()[..^3] + "]}]}]";
+            Export(raw, null);
+            var store = new WorkspaceStore(Path.Combine(Root, number + nested));
+            store.Import(ExportFile);
+            Assert.True(store.Import(ExportFile).AlreadyImported);
+            Assert.Equal(number, store.Load().Profiles[0].WatchTables[0].Registers[0].Address);
+            using var projection = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(store.RollbackCopy(_temp.FullName), "profiles-v2-compatible.json")));
+            var row = projection.RootElement[0].GetProperty("watchTables")[0].GetProperty("registers")[0];
+            Assert.Equal(number, row.GetProperty("address").GetString());
+            Assert.Equal(area, row.GetProperty("area").GetString());
+        }
+    }
+
+    [Fact]
+    public void CorruptNativeRegionCannotBeCertifiedOrSavedAndCanBeRecovered()
+    {
+        SeedLegacy(DatabaseFile);
+        Export(null, V2.Replace("00001", "000001"));
+        var store = new WorkspaceStore(Root);
+        store.Import(ExportFile);
+        var path = Path.Combine(Root, "current", "workspace.json");
+        var original = File.ReadAllText(path);
+        foreach (var invalid in new[] { "000000", "10000", "020000", "30000", "040000", "050000", "100001" })
+        {
+            var workspace = store.Load();
+            var tag = workspace.Profiles[0].WatchTables[0].Registers[0];
+            Assert.Equal("000001", tag.Address);
+            tag.Address = invalid;
+            Assert.Throws<JsonException>(() => store.Save(workspace));
+            File.WriteAllText(path, original.Replace("000001", invalid));
+            Assert.Throws<JsonException>(() => store.Load());
+            Assert.Throws<JsonException>(() => store.Import(ExportFile));
+            var copy = store.Recover(RecoverySource.Import);
+            Assert.Contains(invalid, File.ReadAllText(Path.Combine(copy, "workspace.json")));
+            Assert.Equal(original, File.ReadAllText(path));
+        }
+    }
+
+    [Fact]
     public void LargeSourceVerifiesAllRowsInOrder()
     {
         SeedLegacy(DatabaseFile);

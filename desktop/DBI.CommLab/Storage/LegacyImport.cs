@@ -159,7 +159,7 @@ public sealed partial class WorkspaceStore
                     var address = Text(fields.GetProperty("address")).Trim();
                     if (p.Protocol != "Modbus TCP" || !int.TryParse(address, out var numeric)) continue;
                     var area = fields.TryGetProperty("area", out var hint) ? hint.GetString()?.ToUpperInvariant() : null;
-                    if (v2 || area == null && address.Length is 5 or 6)
+                    if (v2 || address.Length is 5 or 6 && (area is null || area == LegacyProfileSnapshot.NumericArea(numeric)))
                     {
                         if (address != row.Address || area != null && area != LegacyProfileSnapshot.NumericArea(numeric))
                             throw new InvalidDataException("Modbus address changed.");

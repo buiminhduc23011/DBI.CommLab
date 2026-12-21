@@ -7,12 +7,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets/DBI.ico</ApplicationIcon>
     <PlatformTarget>x64</PlatformTarget>
     <Version>2.0.0</Version>
     <Product>DBI.CommLab</Product>
   </PropertyGroup>
 
   <ItemGroup>
+    <Resource Include="Assets/DBI.ico" />
     <!-- Reuse the actual adapter code without the legacy web host or its startup restore. -->
     <Compile Include="../../backend/src/Drivers/**/*.cs" Link="Drivers/%(RecursiveDir)%(Filename)%(Extension)" />
     <PackageReference Include="DBI.Drivers.Delta.PLC" Version="1.1.2" />

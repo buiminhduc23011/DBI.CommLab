@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
 
@@ -17,6 +18,11 @@ public sealed class ModbusSimulator : IAsyncDisposable
     public int Reads => Volatile.Read(ref _reads);
     public ConcurrentQueue<(int Unit, int Function, int Address, int Value)> Writes { get; } = new();
     public bool DropWriteReply { get; init; }
+    public bool DropReadReply { get; set; }
+    public Task? PauseReads { get; set; }
+    public Task? PauseWrites { get; set; }
+    public bool SplitReply { get; init; }
+    public int? FlipResponseByte { get; set; }
     public ushort[] Words { get; } = new ushort[65536];
     public bool[] Coils { get; } = new bool[65536];
 
@@ -65,6 +71,8 @@ public sealed class ModbusSimulator : IAsyncDisposable
             else if (fc is 1 or 2 or 3 or 4)
             {
                 Interlocked.Increment(ref _reads);
+                if (PauseReads is { } pause) await pause.WaitAsync(token);
+                if (DropReadReply) return;
                 int bytes = fc < 3 ? (value + 7) / 8 : value * 2;
                 response = new byte[bytes + 2];
                 response[0] = fc;
@@ -75,11 +83,15 @@ public sealed class ModbusSimulator : IAsyncDisposable
                     else if (Coils[address + i]) response[2 + i / 8] |= (byte)(1 << (i % 8));
                 }
             }
-            else if (fc is 5 or 6 or 16)
+            else if (fc is 5 or 6 or 15 or 16)
             {
                 Writes.Enqueue((header[6], fc, address, value));
                 if (fc == 5) Coils[address] = value == 0xff00;
                 if (fc == 6) Words[address] = value;
+                if (fc == 15)
+                    for (int i = 0; i < value; i++)
+                        Coils[address + i] = (request[6 + i / 8] & (1 << (i % 8))) != 0;
+                if (PauseWrites is { } pending) await pending.WaitAsync(token);
                 if (fc == 16)
                     for (int i = 0; i < value; i++)
                         Words[address + i] = BinaryPrimitives.ReadUInt16BigEndian(request.AsSpan(6 + 2 * i));
@@ -88,7 +100,15 @@ public sealed class ModbusSimulator : IAsyncDisposable
             }
             else throw new InvalidDataException($"Unexpected Modbus function {fc}.");
             BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4), checked((ushort)(response.Length + 1)));
-            await stream.WriteAsync(header.Concat(response).ToArray(), token);
+            var packet = header.Concat(response).ToArray();
+            if (FlipResponseByte is { } index) packet[index] ^= 1;
+            if (SplitReply)
+            {
+                await stream.WriteAsync(packet.AsMemory(0, 5), token);
+                await Task.Delay(15, token);
+                await stream.WriteAsync(packet.AsMemory(5), token);
+            }
+            else await stream.WriteAsync(packet, token);
         }
     }
 

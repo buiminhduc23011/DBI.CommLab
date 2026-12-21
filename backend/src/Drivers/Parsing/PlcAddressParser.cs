@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
@@ -14,17 +13,20 @@ public sealed class PlcAddressParser
     private static readonly Regex SiemensAreaBitRegex = new("^(?<area>I|Q|M)(?<byte>\\d+)\\.(?<bit>[0-7])$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex SiemensAreaWordRegex = new("^(?<area>I|Q|M)(?<kind>B|W|D)(?<offset>\\d+)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-    private readonly ConcurrentDictionary<string, NormalizedAddress> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private sealed record LastAddress(string Key, NormalizedAddress Address);
+    private LastAddress? _last;
 
     public bool TryGetCached(string cacheKey, out NormalizedAddress normalizedAddress)
     {
-        return _cache.TryGetValue(cacheKey, out normalizedAddress!);
+        var previous = Volatile.Read(ref _last);
+        normalizedAddress = previous?.Address!;
+        return previous != null && StringComparer.OrdinalIgnoreCase.Equals(cacheKey, previous.Key);
     }
 
     public NormalizedAddress Parse(PlcConnectionConfig connection, ReadItemRequest request)
     {
         var cacheKey = BuildCacheKey(connection.Protocol, request.Address, request.DataType);
-        if (_cache.TryGetValue(cacheKey, out var cached))
+        if (TryGetCached(cacheKey, out var cached))
         {
             return cached;
         }
@@ -34,13 +36,13 @@ public sealed class PlcAddressParser
         var normalized = protocol switch
         {
             "Modbus TCP" or "modbus-tcp" => ParseModbus(request.Address, dataType),
-            "Delta AS" or "Delta DVP" => ParseDelta(request.Address, dataType),
+            "Delta AS" or "Delta DVP" => ParseDelta(protocol, request.Address, dataType),
             "Siemens S7-1200" or "Siemens S7-1500" => ParseSiemens(request.Address, dataType),
             "Mitsubishi FX3U" or "Mitsubishi FX5U" => ParseMitsubishi(request.Address, dataType),
             _ => throw new PlcDriverException($"Unsupported protocol '{connection.Protocol}'.")
         };
 
-        _cache[cacheKey] = normalized;
+        Volatile.Write(ref _last, new(cacheKey, normalized));
         return normalized;
     }
 
@@ -97,7 +99,7 @@ public sealed class PlcAddressParser
         return offset;
     }
 
-    private static NormalizedAddress ParseDelta(string address, PlcValueDataType dataType)
+    private static NormalizedAddress ParseDelta(string protocol, string address, PlcValueDataType dataType)
     {
         var match = DeltaOrMitsuRegex.Match(address.Trim());
         if (!match.Success)
@@ -108,7 +110,8 @@ public sealed class PlcAddressParser
         var prefix = match.Groups["prefix"].Value.ToUpperInvariant();
         var numberToken = match.Groups["number"].Value.ToUpperInvariant();
         var isBit = prefix is "M" or "X" or "Y" or "S" or "TC" or "TS" or "CC" or "CS";
-        var start = ParseDeviceNumber(prefix, numberToken);
+        var start = prefix is "X" or "Y" && protocol == "Delta DVP" ?
+            Convert.ToInt32(numberToken, 8) : int.Parse(numberToken, CultureInfo.InvariantCulture);
         var canonical = $"{prefix}{numberToken}";
 
         return new NormalizedAddress(

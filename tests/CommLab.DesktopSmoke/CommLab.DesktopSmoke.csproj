@@ -10,6 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../Fixtures/ModbusSimulator.cs" Link="ModbusSimulator.cs" />
     <ProjectReference Include="../../desktop/DBI.CommLab/DBI.CommLab.csproj" />
   </ItemGroup>
 </Project>

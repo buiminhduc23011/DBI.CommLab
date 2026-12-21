@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="clr-namespace:DBI.CommLab.UI"
         Style="{StaticResource ShellWindow}" WindowStartupLocation="CenterScreen"
-        Title="DBI.CommLab" Height="800" Width="1280" MinHeight="640" MinWidth="1024">
+        Title="DBI.CommLab" Icon="Assets/DBI.ico" Height="800" Width="1280" MinHeight="640" MinWidth="1024">
     <DockPanel>
         <DockPanel DockPanel.Dock="Top" Background="{DynamicResource Panel}" Height="29">
             <TextBlock x:Name="SaveState" DockPanel.Dock="Right" Style="{StaticResource Caption}" Margin="12,0"/>
@@ -17,6 +17,7 @@
                 </MenuItem>
                 <MenuItem Header="_Edit" x:Name="EditMenu"/>
                 <MenuItem Header="_View" x:Name="ViewMenu"/>
+                <MenuItem Header="_Connection" x:Name="ConnectionMenu"/>
                 <MenuItem Header="_Window" x:Name="WindowMenu"/>
                 <MenuItem Header="_Help">
                     <MenuItem Header="_Keyboard shortcuts" Click="ShortcutsClick"/>
@@ -51,7 +52,9 @@
             <DockPanel>
                 <Button Content="×" Style="{StaticResource Tool}" DockPanel.Dock="Right" AutomationProperties.Name="Dismiss"
                         Click="DismissClick"/>
-                <TextBlock x:Name="StorageInfo" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="StorageInfo"/>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="76">
+                    <TextBlock x:Name="StorageInfo" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="StorageInfo"/>
+                </ScrollViewer>
             </DockPanel>
         </Border>
         <ui:WorkspaceViewport x:Name="Viewport" ClipToBounds="True">

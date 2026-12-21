@@ -1,6 +1,8 @@
 using Backend.Drivers;
 using Backend.Drivers.Parsing;
 using Sharp7;
+using System.Globalization;
+using System.IO;
 
 namespace Backend.Drivers.Adapters;
 
@@ -17,6 +19,9 @@ public sealed class SiemensS7Adapter : IPlcAdapter
 
     public string DriverKey => "sharp7";
 
+    public static S7Client CreateClient(PlcConnectionConfig config) =>
+        new() { PLCPort = config.Endpoint.Port ?? 102 };
+
     public Task ConnectAsync(PlcConnectionConfig config, CancellationToken cancellationToken)
     {
         var host = config.Endpoint.Host ?? throw new PlcDriverException("Host is required.");
@@ -31,7 +36,7 @@ public sealed class SiemensS7Adapter : IPlcAdapter
             }
 
             existing?.Disconnect();
-            var client = new S7Client();
+            var client = CreateClient(config);
             var result = client.ConnectTo(host, rack, slot);
             if (result != 0)
             {
@@ -74,7 +79,11 @@ public sealed class SiemensS7Adapter : IPlcAdapter
         var result = client.ReadArea(area, dbNumber, pack.StartUnit, pack.UnitCount, S7WordLength.Byte, buffer);
         if (result != 0)
         {
-            throw new PlcDriverException($"Sharp7 read failed: {client.ErrorText(result)}");
+            var reason = $"Sharp7 read failed: {client.ErrorText(result)}";
+            if (result is S7Consts.errTCPReceiveTimeout or S7Consts.errTCPSendTimeout) throw new TimeoutException(reason);
+            if (result is > 0 and <= S7Consts.errIsoInvalidDataSize or S7Consts.errCliInvalidPlcAnswer
+                or S7Consts.errCliInvalidDataSizeRecvd) throw new IOException(reason);
+            throw new PlcDriverException(reason);
         }
 
         return Task.FromResult(new PackExecutionResult(DateTimeOffset.UtcNow, Bytes: buffer, DriverRequestCount: 1));
@@ -96,11 +105,19 @@ public sealed class SiemensS7Adapter : IPlcAdapter
 
         try
         {
+            if (address.MemoryArea == "I" || address.DbNumber > ushort.MaxValue || request.Values.Count == 0 ||
+                address.StartUnit + (long)address.UnitSpan * request.Values.Count > 0x200000 ||
+                (address.IsBit && request.Values.Count != 1) ||
+                (!address.IsBit && (address.DeviceCode.EndsWith("W", StringComparison.Ordinal) ? 2 :
+                    address.DeviceCode.EndsWith("D", StringComparison.Ordinal) ? 4 : -1) !=
+                    PlcDataTypeParser.GetByteCount(address.DataType)))
+                throw new PlcDriverException("Unsupported Siemens write destination or selector width.");
             if (address.IsBit)
             {
                 var value = ParseBool(request.Values[0]);
-                var buffer = new[] { value ? (byte)(1 << address.BitOffset) : (byte)0 };
-                var resultBit = client.WriteArea(area, dbNumber, address.StartUnit, 1, S7WordLength.Bit, buffer);
+                var buffer = new[] { value ? (byte)1 : (byte)0 };
+                var startBit = checked(address.StartUnit * 8 + address.BitOffset);
+                var resultBit = client.WriteArea(area, dbNumber, startBit, 1, S7WordLength.Bit, buffer);
                 if (resultBit != 0)
                 {
                     throw new PlcDriverException($"Sharp7 write failed: {client.ErrorText(resultBit)}");
@@ -180,7 +197,7 @@ public sealed class SiemensS7Adapter : IPlcAdapter
                     buffer.Add((byte)(uint32 & 0xFF));
                     break;
                 case PlcValueDataType.Float:
-                    var floatBytes = BitConverter.GetBytes(float.Parse(value));
+                    var floatBytes = BitConverter.GetBytes(float.Parse(value, NumberStyles.Float, CultureInfo.InvariantCulture));
                     if (BitConverter.IsLittleEndian)
                     {
                         Array.Reverse(floatBytes);

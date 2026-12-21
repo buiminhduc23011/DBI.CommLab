@@ -33,11 +33,12 @@ public sealed class WatchTable
 public sealed class Register : INotifyPropertyChanged
 {
     private string _value = "", _quality = "N/A", _lastUpdate = "-";
+    private string _tagName = "", _address = "", _dataType = "Int16", _rwMode = "R";
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
-    public string TagName { get; set; } = "";
-    public string Address { get; set; } = "";
-    public string DataType { get; set; } = "Int16";
-    public string RwMode { get; set; } = "R";
+    public string TagName { get => _tagName; set => Change(ref _tagName, value); }
+    public string Address { get => _address; set => Change(ref _address, value); }
+    public string DataType { get => _dataType; set => Change(ref _dataType, value); }
+    public string RwMode { get => _rwMode; set => Change(ref _rwMode, value); }
     public string Value { get => _value; set => Change(ref _value, value); }
     public string LastUpdate { get => _lastUpdate; set => Change(ref _lastUpdate, value); }
     [JsonIgnore] public string Quality { get => _quality; set => Change(ref _quality, value); }

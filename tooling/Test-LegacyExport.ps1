@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string] $ElectronZip, [switch] $KeepFixture)
+param([Parameter(Mandatory)][string] $ElectronZip, [switch] $KeepFixture, [switch] $CaptureDensity)
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path -LiteralPath '.').Path
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('CommLab-Legacy-' + [Guid]::NewGuid().ToString('N'))
@@ -34,6 +34,13 @@ try {
         if ($LASTEXITCODE) { throw "Legacy fixture renderer failed $Mode" }
     }
     Invoke-FixtureRenderer '--seed'
+    if ($CaptureDensity) {
+        node tooling/owned-electron.mjs $electron (Join-Path $repo 'tests/Fixtures/legacy-density.cjs') '--density'
+        if ($LASTEXITCODE -or !(Test-Path -LiteralPath (Join-Path $fixture 'density-complete'))) { throw 'Legacy capture failed' }
+        $screens = Join-Path $repo 'artifacts/screenshots'
+        [IO.Directory]::CreateDirectory($screens) | Out-Null
+        Get-ChildItem -LiteralPath $fixture -File -Filter 'legacy-*' | Copy-Item -Destination $screens
+    }
     $export = Join-Path $fixture 'export'
     $database = Join-Path $fixture 'db/plc-test-studio.db'
     New-Item -ItemType File -Path ($database + '-journal') -Force | Out-Null

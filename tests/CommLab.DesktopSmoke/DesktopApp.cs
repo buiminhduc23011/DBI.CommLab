@@ -115,7 +115,7 @@ internal sealed class DesktopApp(string executable) : IDisposable
         Require(PostMessage(handle, 0x100, key, 1) && PostMessage(handle, 0x101, key, unchecked((int)0xc0000001)),
             "Could not post key to the isolated test window.");
         Thread.Sleep(150);
-        Console.WriteLine($"Keyboard {key} · focus {AutomationElement.FocusedElement?.Current.AutomationId}");
+        Console.WriteLine($"Keyboard {key} · focus inside app {FocusInsideWindow()}");
     }
 
     public void Resize(int width, int height)
@@ -123,12 +123,14 @@ internal sealed class DesktopApp(string executable) : IDisposable
         var context = SetThreadDpiAwarenessContext(-4);
         try
         {
+            EnsureRestored();
             var initial = Window.Current.BoundingRectangle;
             Console.WriteLine($"Resize {initial} at {Dpi} dpi to {width}×{height} DIP");
             var w = (int)Math.Round(width * Dpi / 96d);
             var h = (int)Math.Round(height * Dpi / 96d);
             Require(SetWindowPos(Process.MainWindowHandle, 0, 0, 0, w, h, 0x16), "Resize failed");
             Thread.Sleep(200);
+            EnsureRestored();
             var bounds = Window.Current.BoundingRectangle;
             Require(Math.Abs(bounds.Width - w) <= 2 && Math.Abs(bounds.Height - h) <= 2,
                 $"Window size {w} × {h}, got {bounds} at {Dpi} dpi");
@@ -177,6 +179,7 @@ internal sealed class DesktopApp(string executable) : IDisposable
     public void Capture(string label)
     {
         // Capture only the owned HWND, even when it is covered by another window.
+        EnsureRestored();
         Thread.Sleep(300);
         var hwnd = Process.MainWindowHandle;
         var rect = Window.Current.BoundingRectangle;
@@ -206,6 +209,27 @@ internal sealed class DesktopApp(string executable) : IDisposable
         }
     }
 
+    public void RequirePalette(string label, bool dark)
+    {
+        using var input = File.OpenRead(Path.Combine(Screens, label + ".png"));
+        var frame = BitmapFrame.Create(input, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+        var image = new FormatConvertedBitmap(frame, System.Windows.Media.PixelFormats.Bgr32, null, 0);
+        var pixel = new byte[4];
+        image.CopyPixels(new Int32Rect(image.PixelWidth / 2, image.PixelHeight / 2, 1, 1), pixel, 4, 0);
+        Require(dark ? pixel[0] == 50 && pixel[1] == 40 && pixel[2] == 32 : pixel.Take(3).All(p => p == 255),
+            $"Wrong background on {label} · {Convert.ToHexString(pixel)}");
+    }
+
+    private void EnsureRestored()
+    {
+        var handle = Process.MainWindowHandle;
+        if (!IsIconic(handle)) return;
+        ShowWindowAsync(handle, 4); // SW_SHOWNOACTIVATE. Restore only the app owned by this test.
+        Wait(() => !IsIconic(handle) && Window.Current.BoundingRectangle.Width > 800, "Test window is minimized");
+    }
+
+    [DllImport("user32.dll")] private static extern bool IsIconic(nint hwnd);
+    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(nint hwnd, int command);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint hwnd);
     [DllImport("user32.dll")] private static extern bool PostMessage(nint hwnd, int msg, nint wparam, nint lparam);
     [DllImport("user32.dll")] private static extern nint GetDC(nint hwnd);

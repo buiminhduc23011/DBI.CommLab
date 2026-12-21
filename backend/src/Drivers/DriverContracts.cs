@@ -92,7 +92,10 @@ public sealed record ReadPlan(
 
 public sealed record ReadBatchResponse(IReadOnlyList<ReadItemResult> Items, ReadBatchStats Stats);
 
-public sealed record ReadBatchStats(int PackCount, int DriverRequestCount, long DurationMs, bool CacheHit);
+public sealed record ReadBatchStats(int PackCount, int DriverRequestCount, long DurationMs, bool CacheHit)
+{
+    [System.Text.Json.Serialization.JsonIgnore] public bool TransportFailed { get; init; }
+}
 
 public sealed record PackExecutionResult(
     DateTimeOffset TimestampUtc,

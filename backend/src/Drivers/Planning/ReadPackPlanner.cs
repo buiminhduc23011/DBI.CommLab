@@ -1,6 +1,3 @@
-using System.Collections.Concurrent;
-using System.Security.Cryptography;
-using System.Text;
 using Backend.Drivers.Parsing;
 
 namespace Backend.Drivers.Planning;
@@ -8,7 +5,8 @@ namespace Backend.Drivers.Planning;
 public sealed class ReadPackPlanner
 {
     private readonly PlcAddressParser _addressParser;
-    private readonly ConcurrentDictionary<string, ReadPlan> _cache = new(StringComparer.Ordinal);
+    private sealed record Cache(PlcConnectionConfig Connection, ReadItemRequest[] Requests, ReadPlan Plan);
+    private Cache? _last;
 
     public ReadPackPlanner(PlcAddressParser addressParser)
     {
@@ -22,28 +20,16 @@ public sealed class ReadPackPlanner
             return new ReadPlan(Array.Empty<ReadPack>(), false, 0, 0, 0);
         }
 
-        var fingerprint = CreateFingerprint(connection, items);
-        if (_cache.TryGetValue(fingerprint, out var cached))
-        {
-            return cached with { CacheHit = true };
-        }
+        var cached = Volatile.Read(ref _last);
+        if (cached != null && cached.Connection == connection && cached.Requests.SequenceEqual(items))
+            return cached.Plan with { CacheHit = true };
 
-        var bindings = items.Select(item => new ReadPackItemBinding(item, _addressParser.Parse(connection, item))).ToList();
+        var requests = items.ToArray();
+        var bindings = requests.Select(item => new ReadPackItemBinding(item, _addressParser.Parse(connection, item))).ToList();
         var packs = BuildPacks(connection, bindings);
         var plan = new ReadPlan(packs, false, items.Count, bindings.Count, bindings.Count);
-        _cache[fingerprint] = plan;
+        Volatile.Write(ref _last, new Cache(connection, requests, plan));
         return plan;
-    }
-
-    private static string CreateFingerprint(PlcConnectionConfig connection, IReadOnlyList<ReadItemRequest> items)
-    {
-        using var sha = SHA256.Create();
-        var payload = string.Join("\n", items
-            .OrderBy(x => x.TagId, StringComparer.OrdinalIgnoreCase)
-            .Select(x => $"{x.TagId}|{x.Address.Trim().ToUpperInvariant()}|{x.DataType.Trim().ToLowerInvariant()}|{x.RwMode.Trim().ToUpperInvariant()}"));
-        var input = $"{connection.Id}|{connection.Protocol}|{payload}";
-        var hash = sha.ComputeHash(Encoding.UTF8.GetBytes(input));
-        return Convert.ToHexString(hash);
     }
 
     private static IReadOnlyList<ReadPack> BuildPacks(PlcConnectionConfig connection, IReadOnlyList<ReadPackItemBinding> bindings)

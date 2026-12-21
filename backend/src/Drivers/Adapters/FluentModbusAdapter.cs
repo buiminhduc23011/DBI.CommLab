@@ -1,6 +1,5 @@
 using Backend.Drivers;
 using Backend.Drivers.Parsing;
-using DBI.Drivers.Modbus.TCP;
 using System.Globalization;
 
 namespace Backend.Drivers.Adapters;
@@ -15,7 +14,7 @@ public sealed class FluentModbusAdapter : IPlcAdapter
         public ushort[] InputRegisters { get; } = new ushort[10000];
     }
 
-    private readonly Dictionary<string, ModbusTCPMaster> _clients = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, ModbusChannel> _clients = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, MockModbusMemory> _mockMemories = new(StringComparer.OrdinalIgnoreCase);
     private readonly PlcAddressParser _parser;
     private readonly bool _useMockMode;
@@ -29,7 +28,7 @@ public sealed class FluentModbusAdapter : IPlcAdapter
 
     public string DriverKey => "fluentmodbus";
 
-    public Task ConnectAsync(PlcConnectionConfig config, CancellationToken cancellationToken)
+    public async Task ConnectAsync(PlcConnectionConfig config, CancellationToken cancellationToken)
     {
         if (_useMockMode)
         {
@@ -40,27 +39,20 @@ public sealed class FluentModbusAdapter : IPlcAdapter
                     _mockMemories[config.Id] = new MockModbusMemory();
                 }
             }
-            return Task.CompletedTask;
+            return;
         }
 
-        var host = config.Endpoint.Host ?? throw new PlcDriverException("Host is required.");
-        var port = config.Endpoint.Port ?? 502;
-
-        lock (_sync)
+        var client = new ModbusChannel();
+        try
         {
-            if (_clients.TryGetValue(config.Id, out var existing) && existing.IsConnected)
+            await client.ConnectAsync(config.Endpoint, cancellationToken).ConfigureAwait(false);
+            lock (_sync)
             {
-                return Task.CompletedTask;
+                if (_clients.Remove(config.Id, out var previous)) previous.Dispose();
+                _clients[config.Id] = client;
             }
-
-            existing?.Dispose();
-            var client = new ModbusTCPMaster(host, port);
-            try { client.Connect(); }
-            catch { client.Dispose(); throw; }
-            _clients[config.Id] = client;
         }
-
-        return Task.CompletedTask;
+        catch { client.Dispose(); throw; }
     }
 
     public Task DisconnectAsync(PlcConnectionConfig config, CancellationToken cancellationToken)
@@ -68,17 +60,7 @@ public sealed class FluentModbusAdapter : IPlcAdapter
         lock (_sync)
         {
             _mockMemories.Remove(config.Id);
-            if (_clients.Remove(config.Id, out var client))
-            {
-                try
-                {
-                    client.Disconnect();
-                }
-                finally
-                {
-                    client.Dispose();
-                }
-            }
+            if (_clients.Remove(config.Id, out var client)) client.Dispose();
         }
 
         return Task.CompletedTask;
@@ -94,12 +76,15 @@ public sealed class FluentModbusAdapter : IPlcAdapter
 
         var client = GetClient(config.Id);
         var unitId = config.Endpoint.UnitId ?? (byte)1;
-        return Task.FromResult(pack.PackUnitKind == PlcPackUnitKind.Bit
-            ? ReadBits(client, unitId, pack)
-            : ReadWords(client, unitId, pack));
+        int function = pack.MemoryArea switch
+        {
+            "coil" => 1, "discrete-input" => 2, "holding-register" => 3, "input-register" => 4,
+            _ => throw new PlcDriverException($"Unsupported Modbus area '{pack.MemoryArea}'.")
+        };
+        return client.ReadAsync(unitId, function, pack.StartUnit, pack.UnitCount, cancellationToken);
     }
 
-    public Task<PlcWriteResponse> WriteAsync(PlcConnectionConfig config, PlcWriteRequest request, CancellationToken cancellationToken)
+    public async Task<PlcWriteResponse> WriteAsync(PlcConnectionConfig config, PlcWriteRequest request, CancellationToken cancellationToken)
     {
         var tempRequest = new ReadItemRequest("write", request.Address, request.DataType, "W");
         var normalized = _parser.Parse(config, tempRequest);
@@ -115,41 +100,27 @@ public sealed class FluentModbusAdapter : IPlcAdapter
             if (_useMockMode)
             {
                 WriteMock(config.Id, normalized, request.Values);
-                return Task.FromResult(new PlcWriteResponse(true, DateTimeOffset.UtcNow));
+                return new PlcWriteResponse(true, DateTimeOffset.UtcNow);
             }
 
             var client = GetClient(config.Id);
             var unitId = config.Endpoint.UnitId ?? (byte)1;
             if (normalized.PackUnitKind == PlcPackUnitKind.Bit)
             {
-                var values = request.Values.Select(ParseBool).ToArray();
-                if (values.Length == 1)
-                {
-                    client.WriteSingleCoil(unitId, (uint)normalized.StartUnit, values[0]);
-                }
-                else
-                {
-                    client.WriteMultipleCoils(unitId, (uint)normalized.StartUnit, values);
-                }
+                await client.WriteBitsAsync(unitId, normalized.StartUnit, request.Values.Select(ParseBool).ToArray(),
+                    false, cancellationToken).ConfigureAwait(false);
             }
             else
             {
-                var words = EncodeWords(normalized.DataType, request.Values);
-                if (words.Length == 1)
-                {
-                    client.WriteSingleRegister(unitId, (uint)normalized.StartUnit, words[0]);
-                }
-                else
-                {
-                    client.WriteMultipleRegisters(unitId, (uint)normalized.StartUnit, words);
-                }
+                await client.WriteWordsAsync(unitId, normalized.StartUnit, EncodeWords(normalized.DataType, request.Values),
+                    false, cancellationToken).ConfigureAwait(false);
             }
 
-            return Task.FromResult(new PlcWriteResponse(true, DateTimeOffset.UtcNow));
+            return new PlcWriteResponse(true, DateTimeOffset.UtcNow);
         }
         catch (Exception ex)
         {
-            return Task.FromResult(new PlcWriteResponse(false, DateTimeOffset.UtcNow, ex.Message));
+            return new PlcWriteResponse(false, DateTimeOffset.UtcNow, ex.Message);
         }
     }
 
@@ -194,31 +165,7 @@ public sealed class FluentModbusAdapter : IPlcAdapter
         EncodeWords(normalized.DataType, values).CopyTo(wordTarget, normalized.StartUnit);
     }
 
-    private static PackExecutionResult ReadBits(ModbusTCPMaster client, byte unitId, ReadPack pack)
-    {
-        var bits = pack.MemoryArea switch
-        {
-            "coil" => client.ReadCoils(unitId, (uint)pack.StartUnit, (ushort)pack.UnitCount),
-            "discrete-input" => client.ReadDiscreteInputs(unitId, (uint)pack.StartUnit, (ushort)pack.UnitCount),
-            _ => throw new PlcDriverException($"Unsupported Modbus bit area '{pack.MemoryArea}'.")
-        };
-
-        return new PackExecutionResult(DateTimeOffset.UtcNow, Bits: bits, DriverRequestCount: 1);
-    }
-
-    private static PackExecutionResult ReadWords(ModbusTCPMaster client, byte unitId, ReadPack pack)
-    {
-        var words = pack.MemoryArea switch
-        {
-            "holding-register" => client.ReadHoldingRegisters(unitId, (uint)pack.StartUnit, (ushort)pack.UnitCount),
-            "input-register" => client.ReadInputRegisters(unitId, (uint)pack.StartUnit, (ushort)pack.UnitCount),
-            _ => throw new PlcDriverException($"Unsupported Modbus word area '{pack.MemoryArea}'.")
-        };
-
-        return new PackExecutionResult(DateTimeOffset.UtcNow, Words: words, DriverRequestCount: 1);
-    }
-
-    private ModbusTCPMaster GetClient(string connectionId)
+    private ModbusChannel GetClient(string connectionId)
     {
         lock (_sync)
         {
@@ -244,7 +191,7 @@ public sealed class FluentModbusAdapter : IPlcAdapter
         throw new PlcDriverException($"Connection '{connectionId}' not found.");
     }
 
-    private static bool ParseBool(string value)
+    internal static bool ParseBool(string value)
     {
         return value.Trim() switch
         {
@@ -255,7 +202,7 @@ public sealed class FluentModbusAdapter : IPlcAdapter
         };
     }
 
-    private static ushort[] EncodeWords(PlcValueDataType type, IReadOnlyList<string> values)
+    internal static ushort[] EncodeWords(PlcValueDataType type, IReadOnlyList<string> values)
     {
         var width = PlcDataTypeParser.GetWordCount(type);
         var words = new ushort[checked(values.Count * width)];

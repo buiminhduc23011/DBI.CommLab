@@ -35,7 +35,7 @@ export function runChild(file, args, { cwd, env = process.env, seconds = Number(
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const [, , electron, renderer, mode] = process.argv;
   const cwd = process.env.COMMLAB_FIXTURE_DIR;
-  if (!cwd || !['--seed', '--verify-rollback', '--negative-control'].includes(mode))
+  if (!cwd || !['--seed', '--verify-rollback', '--negative-control', '--density'].includes(mode))
     throw Error('Isolated renderer fixture and mode required.');
   await runChild(electron, [renderer, mode, '--user-data-dir=' + path.join(cwd, 'isolated'),
     '--disable-background-networking'], { cwd });

@@ -16,7 +16,7 @@ namespace DBI.CommLab;
 
 public partial class MainWindow : Window
 {
-    private readonly Runtime.PlcRuntime _plc = new();
+    private readonly Runtime.PlcMonitor _plc = new();
     private readonly WorkspaceStore _store = new(WorkspaceStore.DefaultRoot());
     private WorkspaceSession? _session;
     private WorkspaceDocument? _document => _session?.Document;
@@ -33,6 +33,7 @@ public partial class MainWindow : Window
         Version.Text = "v" + ProductVersion;
         BuildActions();
         InitializeOutput();
+        InitializePlc();
         _layoutSave.Tick += (_, _) => FlushLayout();
         PreviewKeyDown += HandleShortcut;
         Closing += BeforeClose;
@@ -65,6 +66,8 @@ public partial class MainWindow : Window
                 "The last saved layout will be kept. Close anyway?\n\n" + StorageInfo.Text, "Close anyway")) return;
         IsEnabled = false;
         await System.Windows.Threading.Dispatcher.Yield();
+        _poll.Stop();
+        _plc.Updated -= RefreshPlc;
         try { await _plc.DisposeAsync(); }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "PLC disconnect error"); }
         _closed = true;
@@ -132,11 +135,17 @@ public partial class MainWindow : Window
         void Register(string id, string label, string icon, Action action, Func<bool>? enabled = null) =>
             _actions[id] = new(label, icon, () =>
             {
-                try { if (FinishEditing()) action(); }
+                try { if (id == "Stop" || FinishEditing()) action(); }
                 catch (Exception ex) { Notify(ex.Message, true); }
             }, () => _session != null && !_storageBusy && !_session.Changing && (enabled?.Invoke() ?? true));
 
         Register("NewProfile", "New PLC", "\uE710", NewProfile);
+        Register("PlcSettings", "PLC settings", "\uE713", EditProfile, () => _session?.ActiveProfile != null && PlcOffline);
+        Register("DeleteProfile", "Delete PLC…", "\uE74D", DeleteProfile, () => _session?.ActiveProfile != null && PlcOffline);
+        Register("Start", "Start", "\uE768", StartPlc, () => _session?.ActiveProfile is { } p &&
+            PlcOffline && (Layout.Active == null || OwnerOf(Layout.Active) == p));
+        Register("Stop", "Stop", "\uE71A", StopPlc,
+            () => _plc.State is Runtime.PlcState.Connecting or Runtime.PlcState.Connected);
         Register("NewTable", "New table", "\uE8A5", NewTable, () => _session?.ActiveProfile != null);
         Register("Save", "Save", "\uE74E", async () => await SaveDataAsync(),
             () => _session!.Dirty || _document!.Revision != null || _session.LayoutPending);
@@ -167,10 +176,14 @@ public partial class MainWindow : Window
         FileMenu.Items.Insert(2, MenuFor("Save", "Ctrl+S"));
         FileMenu.Items.Insert(3, new Separator());
         foreach (var id in new[] { "RenameTable", "DeleteTable" }) EditMenu.Items.Add(MenuFor(id));
+        foreach (var id in new[] { "PlcSettings", "Start", "Stop", "DeleteProfile" }) ConnectionMenu.Items.Add(MenuFor(id));
         foreach (var id in new[] { "Explorer", "Output", "Theme", "Reset" }) ViewMenu.Items.Add(MenuFor(id));
         foreach (var id in new[] { "SplitRight", "SplitBelow", "Merge", "Other", "Earlier", "Later", "Next", "CloseTab" })
             WindowMenu.Items.Add(MenuFor(id, id switch { "Next" => "Ctrl+Tab", "CloseTab" => "Ctrl+W", _ => "" }));
         foreach (var id in new[] { "NewProfile", "NewTable", "Save" }) Tools.Children.Add(ToolFor(id));
+        SessionTools.Children.Add(ToolFor("PlcSettings", true));
+        SessionTools.Children.Add(ToolFor("Start"));
+        SessionTools.Children.Add(ToolFor("Stop"));
         foreach (var id in new[] { "Explorer", "Output", "SplitRight", "SplitBelow", "Theme" })
             ViewTools.Children.Add(ToolFor(id, true));
     }
@@ -216,7 +229,7 @@ public partial class MainWindow : Window
         else _actions[shortcut].Execute(null);
     }
 
-    private bool FinishEditing() => true;
+    private bool FinishEditing() => _views.Values.OfType<WatchView>().All(view => view.Commit());
 
     private void ShortcutsClick(object sender, RoutedEventArgs e) => MessageBox.Show(this,
         "Ctrl+S    Save changes\nCtrl+W    Close active view\nCtrl+Tab    Next view\nCtrl+Shift+Tab    Previous view\nF6    Focus next pane\n\nUse Explorer to reopen a closed table. Use Window to split, reorder or join tabs.",

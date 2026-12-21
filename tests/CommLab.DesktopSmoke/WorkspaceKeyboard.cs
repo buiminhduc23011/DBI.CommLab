@@ -132,6 +132,8 @@ internal static class WorkspaceKeyboard
         var sensors = ViewId.Watch("plc","sensors");
         var buttons = Member<Dictionary<ViewId,Button>>(window, "_tabs");
         var original = buttons[drive];
+        var idle = buttons.Values.Last();
+        var untouched = idle.ReadLocalValue(Control.ForegroundProperty);
         var explorer = (StackPanel)window.FindName("ExplorerItems");
         var firstItem = explorer.Children[1];
         Require(session.Layout.Active == drive && buttons.Count == 100, "No fixture loaded");
@@ -148,6 +150,8 @@ internal static class WorkspaceKeyboard
         }
         Console.WriteLine($"100 tabs · {start.Elapsed.TotalMilliseconds / 6:F2} ms · {(GC.GetAllocatedBytesForCurrentThread() - before) / 6} bytes per switch");
         Require(original == buttons[drive] && firstItem == explorer.Children[1], "Navigation rebuilt stable controls");
+        Require(ReferenceEquals(untouched, idle.ReadLocalValue(Control.ForegroundProperty)),
+            "Navigation rewrote the theme reference on an unrelated tab");
         Shortcut(window, Key.W);
         Require(session.Layout.Active == sensors && !buttons.ContainsKey(drive) &&
             session.ActiveProfile!.WatchTables.Count == 100, "Ctrl+W did not close only the view");

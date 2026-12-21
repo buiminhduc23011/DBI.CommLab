@@ -72,7 +72,8 @@ internal static class Controls
     public static TextBlock Text(string text, string brush = "Ink", int size = 13)
     {
         var b = new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center,
-            FontSize = size, TextTrimming = TextTrimming.CharacterEllipsis };
+            FontSize = size, FontStyle = FontStyles.Normal, FontFamily = new FontFamily("Segoe UI"),
+            TextTrimming = TextTrimming.CharacterEllipsis };
         b.SetResourceReference(TextBlock.ForegroundProperty, brush);
         return b;
     }

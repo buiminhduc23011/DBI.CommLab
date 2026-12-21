@@ -66,9 +66,8 @@ public partial class MainWindow
 
     private void NewProfile()
     {
-        var name = Dialog.Prompt(this, "New PLC", "Create an offline Modbus TCP profile.", "PLC " + (_document!.Profiles.Count + 1));
-        if (name == null) return;
-        var profile = new PlcProfile { Name = name, WatchTables = [new()] };
+        var profile = new PlcProfile { Name = "PLC " + (_document!.Profiles.Count + 1), WatchTables = [new()] };
+        if (!Configure(profile, true)) return;
         _session!.BeforeStructureEdit();
         _document.Profiles.Add(profile);
         Layout.ActiveProfileId ??= profile.Id;
@@ -85,7 +84,7 @@ public partial class MainWindow
             {
                 if (!FlushLayout()) return;
                 IsEnabled = false;
-                if (!await _session.ActivateAsync(id, Decide, () => _plc.DisconnectAsync())) return;
+                if (!await _session.ActivateAsync(id, Decide, DisconnectPlc)) return;
                 _views.Clear();
                 Log("Workspace", $"Activated {_session.ActiveProfile?.Name} offline.");
             }
@@ -128,6 +127,7 @@ public partial class MainWindow
             $"Delete table #{index} “{table.Name}” from {profile.Name} and remove its {table.Registers.Count} tags?\n\nTo hide the view and keep its data, use Close tab.", "Delete")) return;
         _session!.BeforeStructureEdit();
         profile.WatchTables.Remove(table);
+        _plc.Edited(profile);
         _views.Remove(id);
         Dirty();
         CloseView(id);

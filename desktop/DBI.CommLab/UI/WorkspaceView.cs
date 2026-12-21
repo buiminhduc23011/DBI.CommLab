@@ -16,6 +16,7 @@ public partial class MainWindow
     private readonly Dictionary<ViewId, Button> _explorerButtons = [];
     private readonly Dictionary<TabGroup, List<(Button Button, string Key)>> _groupTools = [];
     private readonly Dictionary<ViewId, Button> _tabs = [];
+    private (ViewId? Active, ViewId? Left, ViewId? Right)? _highlight;
     private bool Compact => ActualWidth < 1140;
 
     private void Render()
@@ -27,6 +28,7 @@ public partial class MainWindow
         _hosts.Clear();
         _groupTools.Clear();
         _tabs.Clear();
+        _highlight = null;
         Panes.Children.Clear();
         Panes.ColumnDefinitions.Clear();
         Panes.RowDefinitions.Clear();
@@ -142,7 +144,8 @@ public partial class MainWindow
             var activate = new MenuItem { Header = "Activate profile" };
             activate.Click += (_, _) => Activate(p.Id);
             name.ContextMenu.Items.Add(activate);
-            if (active) name.ContextMenu.Items.Add(MenuFor("NewTable"));
+            if (active)
+                foreach (var key in new[] { "PlcSettings", "NewTable", "DeleteProfile" }) name.ContextMenu.Items.Add(MenuFor(key));
             ExplorerItems.Children.Add(name);
             foreach (var table in p.WatchTables)
             {
@@ -248,15 +251,20 @@ public partial class MainWindow
 
     private void PaintActive()
     {
+        var old = _highlight;
+        _highlight = (Layout.Active, Layout.Primary.Selected, Layout.Secondary.Selected);
         foreach (var (id, button) in _explorerButtons)
-            button.SetResourceReference(BackgroundProperty, id == Layout.Active ? "Tint" : "Rail");
+            if (old == null || (old.Value.Active == id) != (id == Layout.Active))
+                button.SetResourceReference(BackgroundProperty, id == Layout.Active ? "Tint" : "Rail");
         foreach (var (group, buttons) in _groupTools)
             foreach (var (button, key) in buttons)
                 button.Id(key + (group == Layout.Current ? "" : ":other"));
         foreach (var (id, tab) in _tabs)
         {
-            var border = (Border)((StackPanel)tab.Parent).Parent;
             var selected = Layout.Primary.Selected == id || Layout.Secondary.Selected == id;
+            if (old is { } before && (before.Active == id) == (id == Layout.Active) &&
+                (before.Left == id || before.Right == id) == selected) continue;
+            var border = (Border)((StackPanel)tab.Parent).Parent;
             border.SetResourceReference(Border.BackgroundProperty, selected ? "Panel" : "Rail");
             border.SetResourceReference(Border.BorderBrushProperty, id == Layout.Active ? "Accent" : selected ? "Rule" : "Rail");
             tab.SetResourceReference(ForegroundProperty, id == Layout.Active ? "Accent" : "Ink");
@@ -287,31 +295,5 @@ public partial class MainWindow
         return panel;
     }
 
-    private FrameworkElement CreateView(ViewId id)
-    {
-        var p = OwnerOf(id)!;
-        var table = TableOf(id)!;
-        var panel = new DockPanel();
-        var header = Text($"{p.Protocol}    ·    {p.Name}    ·    {p.Host}:{p.Port}", "Muted");
-        header.Margin = new Thickness(12, 8, 12, 8);
-        DockPanel.SetDock(header, Dock.Top);
-        panel.Children.Add(header);
-        var grid = new DataGrid
-        {
-            AutoGenerateColumns = false, IsReadOnly = true, CanUserAddRows = false, HeadersVisibility = DataGridHeadersVisibility.Column,
-            ItemsSource = table.Registers, RowHeight = 28, ColumnHeaderHeight = 28, BorderThickness = new Thickness(0)
-        };
-        foreach (var (label, source) in new[] { ("Name", "TagName"), ("Address", "Address"), ("Type", "DataType"),
-            ("Value", "Value"), ("Quality", "Quality"), ("R/W", "RwMode"), ("Last update", "LastUpdate") })
-            grid.Columns.Add(new DataGridTextColumn { Header = label, Binding = new System.Windows.Data.Binding(source), MinWidth = label == "Name" ? 120 : 78,
-                Width = new DataGridLength(1, DataGridLengthUnitType.Star), ElementStyle = Controls.Style(
-                    label is "Address" or "Value" or "Last update" ? "NumberCell" : "PlainCell") });
-        grid.SizeChanged += (_, _) =>
-        {
-            grid.Columns[6].Visibility = grid.ActualWidth < 650 ? Visibility.Collapsed : Visibility.Visible;
-            grid.Columns[5].MinWidth = 46;
-        };
-        panel.Children.Add(grid);
-        return new UserControl { Content = panel }.Id("View:" + id.AutomationKey, table.Name);
-    }
+    private FrameworkElement CreateView(ViewId id) => new WatchView(this, id, OwnerOf(id)!, TableOf(id)!);
 }

@@ -2,6 +2,7 @@ using Backend.Drivers;
 using Backend.Drivers.Parsing;
 using McpXLib;
 using McpXLib.Enums;
+using System.Globalization;
 
 namespace Backend.Drivers.Adapters;
 
@@ -22,6 +23,8 @@ public sealed class MitsubishiMcpXAdapter : IPlcAdapter
     {
         var host = config.Endpoint.Host ?? throw new PlcDriverException("Host is required.");
         var port = config.Endpoint.Port ?? 5007;
+        if ((config.Endpoint.NetworkNo ?? 0) != 0 || (config.Endpoint.StationNo ?? 255) != 255)
+            throw new PlcDriverException("McpX supports the direct route only (network 0, station 255).");
 
         lock (_sync)
         {
@@ -57,11 +60,11 @@ public sealed class MitsubishiMcpXAdapter : IPlcAdapter
 
         if (pack.PackUnitKind == PlcPackUnitKind.Bit)
         {
-            var bits = client.BatchReadBool(prefix, pack.StartUnit.ToString(), (ushort)pack.UnitCount);
+            var bits = client.BatchReadBool(prefix, DeviceIndex(prefix, pack.StartUnit), (ushort)pack.UnitCount);
             return Task.FromResult(new PackExecutionResult(DateTimeOffset.UtcNow, Bits: bits, DriverRequestCount: 1));
         }
 
-        var words = client.BatchReadUInt16(prefix, pack.StartUnit.ToString(), (ushort)pack.UnitCount);
+        var words = client.BatchReadUInt16(prefix, DeviceIndex(prefix, pack.StartUnit), (ushort)pack.UnitCount);
         return Task.FromResult(new PackExecutionResult(DateTimeOffset.UtcNow, Words: words, DriverRequestCount: 1));
     }
 
@@ -70,10 +73,14 @@ public sealed class MitsubishiMcpXAdapter : IPlcAdapter
         var client = GetClient(config.Id);
         var normalized = _parser.Parse(config, new ReadItemRequest("write", request.Address, request.DataType, "W"));
         var prefix = ParsePrefix(normalized.DeviceCode);
-        var address = normalized.StartUnit.ToString();
+        var address = DeviceIndex(prefix, normalized.StartUnit);
 
         try
         {
+            if (normalized.DeviceCode is "X" or "Y" or "DX" or "DY" ||
+                normalized.StartUnit < 0 || request.Values.Count == 0 ||
+                normalized.StartUnit + (long)request.Values.Count * normalized.UnitSpan > 0x1000000)
+                throw new PlcDriverException("Unsupported Mitsubishi write destination.");
             if (normalized.PackUnitKind == PlcPackUnitKind.Bit)
             {
                 var values = request.Values.Select(ParseBool).ToArray();
@@ -103,7 +110,8 @@ public sealed class MitsubishiMcpXAdapter : IPlcAdapter
                         client.BatchWriteUInt32(prefix, address, request.Values.Select(v => uint.Parse(v)).ToArray());
                         break;
                     case PlcValueDataType.Float:
-                        client.BatchWriteSingle(prefix, address, request.Values.Select(v => float.Parse(v)).ToArray());
+                        client.BatchWriteSingle(prefix, address,
+                            request.Values.Select(v => float.Parse(v, NumberStyles.Float, CultureInfo.InvariantCulture)).ToArray());
                         break;
                     default:
                         throw new PlcDriverException($"Unsupported Mitsubishi write data type '{normalized.DataType}'.");
@@ -130,6 +138,10 @@ public sealed class MitsubishiMcpXAdapter : IPlcAdapter
 
         throw new PlcDriverException($"Connection '{connectionId}' not found.");
     }
+
+    private static string DeviceIndex(Prefix prefix, int start) =>
+        start.ToString(prefix is Prefix.X or Prefix.Y or Prefix.B or Prefix.W or Prefix.DX or Prefix.DY ? "X" : "D",
+            CultureInfo.InvariantCulture);
 
     private static Prefix ParsePrefix(string deviceCode)
     {

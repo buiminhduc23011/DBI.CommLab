@@ -7,9 +7,18 @@
         mc:Ignorable="d"
         Title="DBI.CommLab" Height="800" Width="1280" MinHeight="640" MinWidth="1024">
     <DockPanel>
+        <Menu DockPanel.Dock="Top">
+            <MenuItem Header="_File">
+                <MenuItem Header="_Import CommTest…" Click="ImportClick" AutomationProperties.AutomationId="ImportLegacy"/>
+                <MenuItem Header="Export _rollback copy…" Click="RollbackClick" AutomationProperties.AutomationId="Rollback"/>
+            </MenuItem>
+            <MenuItem Header="_Help">
+                <MenuItem Header="_About DBI.CommLab" Click="AboutClick"/>
+            </MenuItem>
+        </Menu>
         <StatusBar DockPanel.Dock="Bottom">
             <TextBlock AutomationProperties.AutomationId="PlcStatus" Text="{Binding PlcState}"/>
         </StatusBar>
-        <Grid/>
+        <TextBlock x:Name="StorageInfo" Margin="20" TextWrapping="Wrap" AutomationProperties.AutomationId="StorageInfo"/>
     </DockPanel>
 </Window>

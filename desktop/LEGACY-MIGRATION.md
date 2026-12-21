@@ -6,7 +6,7 @@ The CommTest source stores profile arrays under the `plc-test-studio.profiles.v1
 
 The database path is configured by `Storage:SqlitePath`; a relative path is resolved against the backend executable's base directory. In the packaged shell the renderer is loaded from a file under the application's resources, while the backend executable is started from the packaged backend resource. These source observations do not establish the actual userData path, localStorage origin, or database path of an installed 1.0.10 application.
 
-The WPF application cannot read Chromium localStorage through the browser API. No complete profile export, validated extraction tool, SQLite backup or import has yet been implemented or tested against an installed legacy application. The JSON snapshot reader and synthetic tests in this repository are not a migration. Before migration is accepted, test a one-time export against an isolated copy of a genuine legacy installation and fixture data, verify both profile keys and SQLite, make and restore verified backups, and compare all relevant fields. Missing, unreadable or corrupt input must be reported without overwriting the source.
+The [one-time export and rollback procedure](MIGRATION.md) uses the Chromium API on a closed copy, never the active LevelDB. The renderer built from v1.0.10 saved v2 under `file://`. Export, native import, retry, and a restore to the old renderer ran with fixture-only userData and the original SQLite MigrationRunner. This demonstrates the source path only. An installed application's paths, permissions, upgrade and rollback still require a provisioned VM.
 
 ## SQLite dependency audit
 

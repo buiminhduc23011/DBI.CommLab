@@ -18,6 +18,10 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <Compile Include="../Fixtures/ModbusSimulator.cs" Link="Fixtures/ModbusSimulator.cs" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Compile Include="../../backend/src/Data/Database.cs" Link="Fixture1x/Database.cs" />
+    <Compile Include="../../backend/src/Data/MigrationRunner.cs" Link="Fixture1x/MigrationRunner.cs" />
   </ItemGroup>
 
   <ItemGroup>

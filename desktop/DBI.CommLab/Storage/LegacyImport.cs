@@ -37,6 +37,7 @@ public sealed partial class WorkspaceStore
                 throw new IOException("A native workspace already exists. Import requires a new workspace.");
             var existing = VerifyBackup();
             if (existing.ExportSha256 != Digest(bytes)) throw new IOException("A different package is already imported.");
+            VerifyHash(Path.Combine(Current, "connections.db"), existing.RestoredSha256);
             var saved = Load();
             return new(saved.Profiles.Count, existing.ConnectionCount, true);
         }

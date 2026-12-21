@@ -58,12 +58,10 @@ public sealed partial class WorkspaceStore
         while (wal.Position < wal.Length)
         {
             wal.ReadExactly(frame);
+            // Without a trusted checkpoint boundary a recycled tail is indistinguishable
+            // from damage to the salt on a committed frame. Require a clean export.
             if (!frame[8..16].SequenceEqual(header[16..24]))
-            {
-                // A recycled WAL may still have an older checkpoint's frames at its end.
-                if (wal.Position == 56) throw new InvalidDataException("Unverifiable WAL checkpoint. Export a clean copy.");
-                break;
-            }
+                throw new InvalidDataException("Unverifiable WAL checkpoint. Export a clean copy.");
             if (BinaryPrimitives.ReadUInt32BigEndian(frame) == 0) throw new InvalidDataException("Invalid WAL page.");
             wal.ReadExactly(page);
             Accumulate(frame[..8]);

@@ -106,6 +106,26 @@ public sealed class WorkspaceRecoveryTests : IDisposable
     }
 
     [Fact]
+    public void LayoutLockedAtStartupIsNotResetOrMarkedAsMalformed()
+    {
+        var source = new WorkspaceSession(_store);
+        source.Layout.Dark = true;
+        source.PersistLayout();
+        var path = Path.Combine(_root.FullName, "layout.json");
+        var bytes = File.ReadAllBytes(path);
+        WorkspaceSession locked;
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            locked = new WorkspaceSession(_store);
+        Assert.Contains("Reopen", locked.Warning);
+        Assert.DoesNotContain("Reset layout", locked.Warning);
+        Assert.Throws<InvalidOperationException>(locked.ResetLayout);
+        locked.MarkLayoutChanged();
+        locked.PersistLayout();
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        Assert.True(new WorkspaceSession(_store).Layout.Dark);
+    }
+
+    [Fact]
     public void EscapedAutomationIdsDoNotCollideOrRestrictLegacyContents()
     {
         var items = new[] { ViewId.Watch("plc", "drive:x"), ViewId.Watch("plc:drive", "x"), ViewId.Watch("plc", "drive%3Ax") };

@@ -36,7 +36,9 @@ public sealed partial class WorkspaceStore
         catch (Exception ex) when (ex is JsonException or IOException or InvalidDataException or UnauthorizedAccessException)
         {
             var layout = WorkspaceLayout.Default(data);
-            if (original != null) layout.DamagedRevision = Digest(original);
+            if (original == null) return new(layout,
+                "Cannot access layout. Reopen after restoring file access. No layout changes will be saved. " + ex.Message, true);
+            layout.DamagedRevision = Digest(original);
             return new(layout,
                 "Cannot read layout. Original preserved. Use View → Reset layout to save changes. " + ex.Message, true);
         }

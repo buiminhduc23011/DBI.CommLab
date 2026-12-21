@@ -36,7 +36,8 @@ public partial class MainWindow : Window
         _layoutSave.Tick += (_, _) => FlushLayout();
         PreviewKeyDown += HandleShortcut;
         Closing += BeforeClose;
-        SizeChanged += (_, _) => { if (_session != null) FitPanels(); };
+        Shell.SizeChanged += (_, _) => { if (_session != null) FitPanels(); };
+        Body.SizeChanged += (_, e) => { if (_session != null && e.HeightChanged) FitPanels(); };
         IsEnabled = false;
         Loaded += async (_, _) =>
         {
@@ -73,6 +74,7 @@ public partial class MainWindow : Window
 
     private async Task ReloadWorkspaceAsync()
     {
+        if (!FlushLayout()) return;
         _layoutSave.Stop();
         _views.Clear();
         Notice.Visibility = Visibility.Collapsed;
@@ -230,11 +232,13 @@ public partial class MainWindow : Window
         }
         var dialog = new OpenFileDialog { Title = "Import CommTest", Filter = "CommTest export|commtest.json" };
         if (dialog.ShowDialog(this) != true) return;
+        if (!FlushLayout()) return;
         var file = dialog.FileName;
         await StorageOperationAsync(async () =>
         {
             var result = await Task.Run(() => _store.Import(file));
-            await ReloadWorkspaceAsync();
+            if (!result.AlreadyImported || _document == null || _document.Revision == null)
+                await ReloadWorkspaceAsync();
             if (_document is null) throw new InvalidOperationException(StorageInfo.Text);
             return $"{(result.AlreadyImported ? "Already imported" : "Imported")} · {result.ProfileCount} PLC profiles · {result.ConnectionCount} SQLite connections · Offline";
         });

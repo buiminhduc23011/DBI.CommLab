@@ -49,12 +49,44 @@ internal static class WorkspaceKeyboard
 
     public static void Run()
     {
+        var root = Directory.CreateTempSubdirectory("commlab-wpf-");
+        try
+        {
+            var executable = Environment.ProcessPath ?? throw new InvalidOperationException("Missing process path");
+            var start = new ProcessStartInfo(executable) { UseShellExecute = false, WorkingDirectory = root.FullName };
+            if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+                start.ArgumentList.Add(typeof(WorkspaceKeyboard).Assembly.Location);
+            start.ArgumentList.Add("--case");
+            start.ArgumentList.Add("workspace-keys-child");
+            start.Environment["DBI_COMMLAB_TEST_DATA"] = root.FullName;
+            var marker = Guid.NewGuid().ToString("N");
+            File.WriteAllText(Path.Combine(root.FullName, ".owned"), marker);
+            start.Environment["COMMLAB_CHILD_NONCE"] = marker;
+            using var child = Process.Start(start) ?? throw new InvalidOperationException("Unable to start keyboard test");
+            try
+            {
+                var budget = SmokeTime.Start + SmokeTime.Close;
+                if (!child.WaitForExit((int)Math.Min(int.MaxValue, budget.TotalMilliseconds)))
+                    throw new TimeoutException($"Keyboard test exceeded {budget.TotalSeconds:N0} seconds");
+                Require(child.ExitCode == 0, "Keyboard fixture failed");
+            }
+            finally
+            {
+                if (!child.HasExited) { child.Kill(entireProcessTree: true); child.WaitForExit(); }
+            }
+        }
+        finally { root.Delete(true); }
+    }
+
+    public static void Child()
+    {
+        var root = new DirectoryInfo(Environment.CurrentDirectory);
+        Require(root.FullName == WorkspaceStore.DefaultRoot() && root.Name.StartsWith("commlab-wpf-") &&
+            File.ReadAllText(Path.Combine(root.FullName, ".owned")) == Environment.GetEnvironmentVariable("COMMLAB_CHILD_NONCE"),
+            "Child must be launched by the fixture parent");
         Exception? failure = null;
         var sta = new Thread(() =>
         {
-            var root = Directory.CreateTempSubdirectory("commlab-wpf-");
-            var old = Environment.GetEnvironmentVariable("DBI_COMMLAB_TEST_DATA");
-            Environment.SetEnvironmentVariable("DBI_COMMLAB_TEST_DATA", root.FullName);
             try
             {
                 var store = new WorkspaceStore(root.FullName);
@@ -69,32 +101,26 @@ internal static class WorkspaceKeyboard
                 var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.Resources = new ResourceDictionary { Source = new Uri("pack://application:,,,/DBI.CommLab;component/UI/Styles.xaml") };
                 var window = new MainWindow();
-                var limit = new DispatcherTimer { Interval = TimeSpan.FromSeconds(40) };
-                limit.Tick += (_, _) => { failure = new TimeoutException("Window shortcut probe"); app.Shutdown(); };
-                limit.Start();
                 window.Loaded += async (_, _) =>
                 {
                     try
                     {
+                        if (Environment.GetEnvironmentVariable("COMMLAB_STALL_KEYBOARD_TEST") == "1")
+                            Thread.Sleep(Timeout.Infinite);
                         while (!window.IsEnabled) await Task.Delay(25);
                         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                         await Exercise(window, store);
                     }
                     catch (Exception ex) { failure = ex; }
-                    finally { limit.Stop(); app.Shutdown(); }
+                    finally { app.Shutdown(); }
                 };
                 app.Run(window);
             }
             catch (Exception ex) { failure = ex; }
-            finally
-            {
-                Environment.SetEnvironmentVariable("DBI_COMMLAB_TEST_DATA", old);
-                root.Delete(true);
-            }
         });
         sta.SetApartmentState(ApartmentState.STA);
         sta.Start();
-        if (!sta.Join(TimeSpan.FromSeconds(60))) throw new TimeoutException("STA did not stop");
+        sta.Join();
         if (failure != null) throw new InvalidOperationException("Workspace keyboard failure", failure);
     }
 
@@ -140,8 +166,8 @@ internal static class WorkspaceKeyboard
         var vertical = body.Children.OfType<GridSplitter>().Single();
         var w = shell.ColumnDefinitions[0].ActualWidth;
         var h = body.RowDefinitions[2].ActualHeight;
-        Shortcut(window, Key.Right, control: false, target: horizontal);
-        Shortcut(window, Key.Up, control: false, target: vertical);
+        for (int i = 0; i < 23; i++) Shortcut(window, Key.Right, control: false, target: horizontal);
+        for (int i = 0; i < 13; i++) Shortcut(window, Key.Up, control: false, target: vertical);
         window.UpdateLayout();
         Require(session.Layout.ExplorerWidth > w && session.Layout.OutputHeight > h, "Keyboard resize did not persist");
         var width = session.Layout.ExplorerWidth;
@@ -150,8 +176,39 @@ internal static class WorkspaceKeyboard
         window.UpdateLayout();
         Require(Math.Abs(shell.ColumnDefinitions[0].ActualWidth - width) < 1 &&
             Math.Abs(body.RowDefinitions[2].ActualHeight - height) < 1, "Compact resize lost on render");
+        ((ICommand)commands["SplitRight"]!).Execute(null);
+        foreach (var axis in new[] { "SplitRight", "SplitBelow" })
+        {
+            ((ICommand)commands[axis]!).Execute(null);
+            window.UpdateLayout();
+            var panes = (Grid)window.FindName("Panes");
+            var grip = panes.Children.OfType<GridSplitter>().Single();
+            var right = axis == "SplitRight";
+            Shortcut(window, right ? Key.Right : Key.Down, control: false, target: grip);
+            window.UpdateLayout();
+            var fraction = right ? panes.ColumnDefinitions[0].ActualWidth / (panes.ActualWidth - grip.ActualWidth)
+                : panes.RowDefinitions[0].ActualHeight / (panes.ActualHeight - grip.ActualHeight);
+            Require(Math.Abs(session.Layout.Fraction - fraction) < .0001, "Last split key lost " + axis);
+        }
+        for (int i = 0; i < 20; i++)
+        {
+            Shortcut(window, Key.Right, control: false, target: horizontal);
+            Shortcut(window, Key.Up, control: false, target: vertical);
+        }
+        window.UpdateLayout();
+        Require(body.TranslatePoint(new(), shell).X + body.ActualWidth <= shell.ActualWidth + 1 &&
+            body.RowDefinitions[0].ActualHeight >= 249 && body.ActualWidth >= 554, "Panels overflow");
         ((ICommand)commands["Reset"]!).Execute(null);
         Require(Member<System.Collections.IDictionary>(window, "_views").Count == 1, "Reset leaked controls");
+        session.Layout.Dark = true;
+        session.MarkLayoutChanged();
+        var reload = typeof(MainWindow).GetMethod("ReloadWorkspaceAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        using (File.Open(Path.Combine(store.Root, ".writer"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            await (Task)reload.Invoke(window, null)!;
+        Require(Member<WorkspaceSession>(window, "_session") == session && session.LayoutPending,
+            "Locked reload lost pending layout");
+        await (Task)reload.Invoke(window, null)!;
+        Require(new WorkspaceSession(store).Layout.Dark, "Reload skipped pending changes");
         Console.WriteLine("Actual Ctrl+W/S/Tab/Shift+Tab, compact keyboard sizing, stable controls and reset verified");
     }
 }

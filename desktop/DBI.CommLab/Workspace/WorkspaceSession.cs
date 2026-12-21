@@ -65,6 +65,8 @@ public sealed class WorkspaceSession
 
     public void ResetLayout()
     {
+        if (LayoutDamaged && Layout.DamagedRevision == null)
+            throw new InvalidOperationException("Reopen after restoring access to the layout file.");
         var fresh = WorkspaceLayout.Default(Document, Layout.ActiveProfileId);
         var committed = _beforeStructureEdit == null ? fresh :
             WorkspaceLayout.Default(_store.Load(), _beforeStructureEdit.ActiveProfileId);

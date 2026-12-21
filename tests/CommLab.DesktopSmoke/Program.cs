@@ -5,6 +5,17 @@ using System.Net;
 using System.Net.Sockets;
 using Microsoft.Data.Sqlite;
 
+if (args is ["--case", "workspace-keys"] or ["--case", "workspace-keys-child"])
+{
+    try
+    {
+        if (args[1] == "workspace-keys-child") WorkspaceKeyboard.Child();
+        else WorkspaceKeyboard.Run();
+        return 0;
+    }
+    catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+}
+
 if (args.Length != 2 || args[0] != "--case" || args[1] is not ("startup" or "workspace"))
 {
     Console.Error.WriteLine("Expected --case startup or workspace");
@@ -31,15 +42,8 @@ if (args[1] == "workspace")
     catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
 }
 
-static TimeSpan Deadline(string variable, int seconds)
-{
-    var value = Environment.GetEnvironmentVariable(variable);
-    return value is null ? TimeSpan.FromSeconds(seconds)
-        : int.TryParse(value, out var n) && n > 0 && n <= int.MaxValue / 1000
-            ? TimeSpan.FromSeconds(n) : throw new ArgumentException($"Invalid {variable}");
-}
-var openLimit = Deadline("COMMLAB_SMOKE_START_SECONDS", 20);
-var closeLimit = Deadline("COMMLAB_SMOKE_CLOSE_SECONDS", 10);
+var openLimit = SmokeTime.Start;
+var closeLimit = SmokeTime.Close;
 var temporary = Directory.CreateTempSubdirectory("commlab-smoke-").FullName;
 Process? process = null;
 try

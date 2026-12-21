@@ -120,12 +120,20 @@ internal sealed class DesktopApp(string executable) : IDisposable
 
     public void Resize(int width, int height)
     {
-        var scale = GetDpiForWindow(Process.MainWindowHandle) / 96d;
-        int w = (int)Math.Round(width * scale), h = (int)Math.Round(height * scale);
-        ((TransformPattern)Window.GetCurrentPattern(TransformPattern.Pattern)).Resize(w, h);
-        Wait(() => Math.Abs(Window.Current.BoundingRectangle.Width - w) <= 2 &&
-            Math.Abs(Window.Current.BoundingRectangle.Height - h) <= 2, $"Window size {w} × {h}");
-        Thread.Sleep(150);
+        var context = SetThreadDpiAwarenessContext(-4);
+        try
+        {
+            var initial = Window.Current.BoundingRectangle;
+            Console.WriteLine($"Resize {initial} at {Dpi} dpi to {width}×{height} DIP");
+            var w = (int)Math.Round(width * Dpi / 96d);
+            var h = (int)Math.Round(height * Dpi / 96d);
+            Require(SetWindowPos(Process.MainWindowHandle, 0, 0, 0, w, h, 0x16), "Resize failed");
+            Thread.Sleep(200);
+            var bounds = Window.Current.BoundingRectangle;
+            Require(Math.Abs(bounds.Width - w) <= 2 && Math.Abs(bounds.Height - h) <= 2,
+                $"Window size {w} × {h}, got {bounds} at {Dpi} dpi");
+        }
+        finally { SetThreadDpiAwarenessContext(context); }
     }
 
     private delegate bool MonitorVisitor(nint display, nint dc, ref MonitorRect bounds, nint parameter);

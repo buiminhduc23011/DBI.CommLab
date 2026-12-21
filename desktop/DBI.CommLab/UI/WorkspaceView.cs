@@ -45,7 +45,10 @@ public partial class MainWindow
                 ResizeBehavior = GridResizeBehavior.PreviousAndNext, ResizeDirection = right ? GridResizeDirection.Columns : GridResizeDirection.Rows
             }.Id("SplitGrip", "Resize documents");
             divider.DragCompleted += (_, _) => RememberFraction();
-            divider.KeyUp += (_, _) => RememberFraction();
+            divider.KeyUp += (_, e) =>
+            {
+                if (right ? e.Key is Key.Left or Key.Right : e.Key is Key.Up or Key.Down) RememberFraction();
+            };
             var secondary = Group(Layout.Secondary);
             if (right)
             {
@@ -72,6 +75,7 @@ public partial class MainWindow
 
     private void RememberFraction()
     {
+        UpdateLayout();
         Layout.Fraction = Layout.Division == Division.Right
             ? Panes.ColumnDefinitions[0].ActualWidth / (Panes.ActualWidth - 4)
             : Panes.RowDefinitions[0].ActualHeight / (Panes.ActualHeight - 4);
@@ -80,8 +84,14 @@ public partial class MainWindow
 
     private void FitPanels()
     {
-        var width = Math.Clamp(Layout.ExplorerWidth, 154, Math.Max(154, (ActualWidth > 0 ? ActualWidth : Width) - 620));
-        double height = Math.Clamp(Layout.OutputHeight, 78, Math.Max(78, (ActualHeight > 0 ? ActualHeight : Height) - 420));
+        double availableWidth = Shell.ActualWidth > 0 ? Shell.ActualWidth : Width;
+        double availableHeight = Body.ActualHeight > 0 ? Body.ActualHeight : Height;
+        double maxWidth = Math.Max(154, availableWidth - Shell.ColumnDefinitions[2].MinWidth - 4);
+        double maxHeight = Math.Max(78, availableHeight - Body.RowDefinitions[0].MinHeight - 4);
+        ExplorerWidth.MaxWidth = maxWidth;
+        OutputHeight.MaxHeight = maxHeight;
+        var width = Math.Clamp(Layout.ExplorerWidth, 154, maxWidth);
+        var height = Math.Clamp(Layout.OutputHeight, 78, maxHeight);
         if (Compact && !Layout.CustomExplorerWidth) width = Math.Min(width, 184);
         if (Compact && !Layout.CustomOutputHeight) height = Math.Min(height, 110);
         ExplorerWidth.MinWidth = Layout.ShowExplorer ? 154 : 0;

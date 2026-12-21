@@ -124,7 +124,7 @@ public partial class MainWindow
 
     private static void UpdateBrokerButton(Button button, BrokerProfile broker, MqttState state)
     {
-        button.ToolTip = $"{broker.Name} · {state}\n{broker.Endpoint}";
+        button.ToolTip = $"{state} · {BrokerDialogs.Target(broker)}";
         button.SetResourceReference(ForegroundProperty, state switch
         {
             MqttState.Connected => "Positive", MqttState.Faulted => "Error",
@@ -158,7 +158,7 @@ public partial class MainWindow
         {
             if (CurrentBroker is not { } broker || !BrokerOffline(broker.Id) ||
                 !Dialog.Confirm(this, "Delete broker",
-                    $"Delete {broker.Name} and its saved filters?\n{broker.Endpoint}\n\nClose the tab to keep these settings.",
+                    $"Delete this broker and its saved filters?\n{BrokerDialogs.Target(broker)}\n\nClose the tab to keep these settings.",
                     "Delete")) return;
             _storageBusy = true;
             IsEnabled = false;

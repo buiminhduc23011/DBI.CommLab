@@ -2,7 +2,7 @@
 
 ## Bắt đầu trên môi trường lab
 
-1. Mở **File → New broker** hoặc chọn dấu cộng trong **MQTT brokers**. Điền tên, host, cổng, client ID riêng, phiên bản giao thức và TLS. Cấu hình mới mặc định tắt tự kết nối lại.
+1. Mở **File → New broker** hoặc chọn dấu cộng trong **MQTT brokers**. Điền tên, host, cổng, client ID riêng, phiên bản giao thức và TLS. Cấu hình mới mặc định tắt tự kết nối lại. Client ID giữ nguyên cả dấu nối ký tự Unicode. Kiểm tra dạng escape trong hộp xác nhận khi tên hoặc client ID có ký tự dễ nhầm.
 2. Chọn **Connect** tại tab broker, kiểm tra đích, nhập thông tin đăng nhập nếu cần rồi xác nhận. Với TCP thường, ứng dụng yêu cầu xác nhận riêng khi có thông tin đăng nhập. Dùng TLS và kiểm tra chứng chỉ máy chủ. Password chỉ dùng cho phiên này.
 3. Nhập `lab/+/speed`, chọn QoS và nhấn **Subscribe**. Kiểm tra SUBACK. Broker có thể cấp QoS thấp hơn. Mở danh sách filter, chọn filter đang hoạt động và bấm **Unsubscribe** để hủy. Biểu tượng ngôi sao ghi nhớ hoặc bỏ gợi ý filter và QoS, kể cả khi offline. Chọn **Save** để lưu. Kết nối mới do người dùng mở không tự đăng ký.
 4. Cho một publisher trong lab gửi `1450` đến `lab/motor/speed`. Mở nhánh **lab → motor → speed**. Cây chỉ gồm những topic đã nhận được và còn trong bộ nhớ. Topic cha cũng có thể mang dữ liệu. Dấu / liên tiếp tạo cấp rỗng. Dùng **Search topics** để lọc theo đường dẫn mà vẫn giữ topic đang xem.

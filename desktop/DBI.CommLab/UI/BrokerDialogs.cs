@@ -30,21 +30,29 @@ internal static class BrokerDialogs
                 return "Port must be 1 to 65535.";
             next = before with
             {
-                Name = name.Text.Trim(), Host = host.Text.Trim(), Port = number, Version = (string)version.SelectedItem,
+                Name = name.Text, Host = host.Text.Trim(), Port = number, Version = (string)version.SelectedItem,
                 ClientId = client.Text, Tls = tls.IsChecked == true, Reconnect = retry.IsChecked == true
             };
             if (next.Error != null) return next.Error;
-            if (!PlainTarget(next.Name) || !PlainTarget(next.ClientId) || !PlainTarget(next.Host))
-                return "Remove hidden or control characters from the broker name, host and client ID.";
             return existing.Any(b => b.Id != before.Id && b.ClientId == next.ClientId)
                 ? "Choose a unique MQTT client ID." : null;
         };
         return dialog.ShowDialog() == true ? next : null;
     }
 
-    private static bool PlainTarget(string text) => PayloadCodec.Visible(text, true) == text.Replace(@"\", @"\\");
-    private static string Target(BrokerProfile broker) =>
-        $"{PayloadCodec.Visible(broker.Name, true)} · {PayloadCodec.Visible(broker.Endpoint, true)} · {PayloadCodec.Visible(broker.ClientId, true)}";
+    internal static string Target(BrokerProfile broker)
+    {
+        // Display escaping is not a validation rule. A joiner can be part of a
+        // real client ID, which must match the CONNECT packet byte for byte.
+        var readable = PayloadCodec.Visible($"{broker.Name} · {broker.Endpoint} · {broker.ClientId}", true);
+        var name = PayloadCodec.Exact(broker.Name);
+        var host = PayloadCodec.Exact(broker.Host);
+        var client = PayloadCodec.Exact(broker.ClientId);
+        if (broker.Name.Any(c => c is < ' ' or > '~' or '\\') || broker.Name.Trim() != broker.Name ||
+            client != broker.ClientId || host != broker.Host)
+            readable += $"\nExact name  {name}\nHost  {host}\nClient ID  {client}";
+        return readable;
+    }
 
     public static Task<MqttResult>? Connect(Window owner, BrokerProfile broker, MqttSession session)
     {

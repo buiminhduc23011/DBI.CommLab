@@ -144,11 +144,29 @@ internal static class MqttSmoke
         using var app = new DesktopApp(executable);
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var token = timeout.Token;
-        var profile = Profile(server);
-        new WorkspaceStore(app.Root).Save(new() { Brokers = [profile] });
+        var profile = Profile(server) with { Name = "Đèn · 👩‍🔧 ⚙️", ClientId = "Pump-⚙️-می‌سنجد" };
+        var store = new WorkspaceStore(app.Root);
+        store.Save(new() { Brokers = [profile] });
         app.Open();
         app.Invoke("Open:A");
-        Connect(app, profile, "lab/#");
+        app.Invoke("BrokerSettings");
+        Require(Value(app.Find("BrokerClient")) == profile.ClientId && Value(app.Find("BrokerName")) == profile.Name,
+            "Unicode configuration lost in editor");
+        app.SetText("BrokerName", profile.Name + " A");
+        app.Invoke("Accept");
+        app.WaitGone("Modal");
+        Save(app);
+        var persisted = store.Load().Brokers.Single();
+        Require(persisted.Name == profile.Name + " A" && persisted.ClientId == profile.ClientId,
+            "Unicode name or client ID changed");
+        app.Invoke("Connect:A");
+        Contains(app, "DialogMessage", PayloadCodec.Exact(profile.ClientId));
+        Contains(app, "DialogMessage", PayloadCodec.Exact(persisted.Name));
+        app.Invoke("Accept");
+        app.WaitGone("Modal");
+        app.RequireName("BrokerState:A", "Connected");
+        Require(server.Connections.Single().Id == profile.ClientId, "UTF-8 client ID changed on CONNECT");
+        Subscribe(app, "A", "lab/#");
         using var source = await server.Peer("fixture", V5, token);
         foreach (var (topic, exact) in new[]
         {
@@ -161,6 +179,7 @@ internal static class MqttSmoke
             Select(app, "Topics:A", topic);
             ExpectPayload(app, "A", "v");
             app.Invoke("Publish:A");
+            Contains(app, "DialogMessage", PayloadCodec.Exact(profile.ClientId));
             app.RequireName("ExactTopic", exact);
             Require(Value(app.Find("PublishTopic")) == topic, "Topic changed during selection");
             app.SetText("PublishTopic", "lab/speed");

@@ -1,4 +1,35 @@
-<h1 align="center">DBI CommTest</h1>
+<h1 align="center">DBI.CommLab 2.0</h1>
+
+> DBI.CommLab 2.0 dùng WPF/.NET 10. Mã CommTest hiện có được giữ làm baseline và phục vụ nghiên cứu migration. `npm run pack:win` hiện dùng `--publish always`, không chạy lệnh này cho bản build nội bộ. Chỉ dùng fixture và thiết bị mô phỏng loopback khi kiểm thử, không dùng profile hoặc SQLite thật.
+
+### Bản nội bộ Windows x64
+
+Watch Table và MQTT Explorer chạy cạnh nhau trong một cửa sổ. Ứng dụng mở offline. Chọn **Start** cho PLC hoặc **Connect** cho từng broker. Kiểm tra đúng thiết bị và địa chỉ trước khi xác nhận ghi. Đóng tab giữ phiên hoạt động. Dùng **Stop** và **Disconnect** để dừng. **Save** lưu cấu hình, không lưu mật khẩu MQTT.
+
+- [Watch Table, driver và thao tác ghi](desktop/PLC.md) · [Vòng đời PLC](desktop/RUNTIME.md)
+- [MQTT Explorer](desktop/MQTT-EXPLORER.md) · [Giao thức và giới hạn](desktop/MQTT.md)
+- [Xuất, nhập, sao lưu và quay lui CommTest](desktop/MIGRATION.md)
+- [Đóng gói nội bộ, đối chiếu SHA-256 và nghiệm thu trong VM](desktop/PACKAGING.md)
+
+Chưa xác nhận nâng cấp từ bộ cài 1.x, rollback bằng bản đã cài hoặc phần cứng thật. Không chạy installer trên máy làm việc. Không dùng dữ liệu vận hành trong các bài thử.
+
+Cần Windows và .NET SDK 10.0.401 (xem `global.json`). Chạy ở gốc repository:
+
+```powershell
+dotnet build desktop/DBI.CommLab/DBI.CommLab.csproj
+dotnet test tests/CommLab.Tests/CommLab.Tests.csproj -c Release
+dotnet run --project tests/CommLab.DesktopSmoke/CommLab.DesktopSmoke.csproj -c Release -- --case all
+```
+
+Smoke chạy cửa sổ WPF thật. Runner đặt `DBI_COMMLAB_TEST_DATA` thành thư mục tạm riêng, kiểm tra trạng thái Offline qua Windows UI Automation và dọn sau khi process thoát. Runner báo lỗi khi hết thời gian, đóng đúng process do nó tạo và trả mã khác 0. Ngân sách chờ mặc định của harness là 20 giây mở, 10 giây đóng. Có thể đặt `COMMLAB_SMOKE_START_SECONDS` và `COMMLAB_SMOKE_CLOSE_SECONDS` lớn hơn trên VM chậm. Đây là thời gian chờ của phép thử, không phải giới hạn hiệu năng sản phẩm. Runner in thời gian thực để đối chiếu.
+
+Snapshot v1/v2 dùng fixture theo `frontend/src/routes/Home/constants.ts` và `types.ts`. Đọc profile chỉ chuyển đổi trong bộ nhớ. Nguồn Chromium và SQLite phải được sao lưu và đối chiếu riêng trước khi dùng công cụ di trú. Xem [điều tra dữ liệu 1.x](desktop/LEGACY-MIGRATION.md).
+
+---
+
+## DBI CommTest 1.x
+
+Phần dưới mô tả phiên bản Electron cũ, được giữ để đối chiếu hành vi và phục vụ di trú. Các lệnh cài đặt, công nghệ và tính năng của phiên bản này chỉ áp dụng cho 1.x.
 
 <p align="center">
   <strong>Công cụ kiểm tra giao tiếp PLC miễn phí — dành cho kỹ sư tự động hóa</strong>

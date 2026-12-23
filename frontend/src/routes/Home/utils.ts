@@ -101,6 +101,9 @@ function toStandardModbusAddress(value: number, legacyArea?: unknown): string {
 
 export function inferCanonicalAddress(protocol: Protocol, value: unknown, legacyArea?: unknown): string {
   const addressText = toText(value);
+  if (protocol === 'Modbus TCP' && !toText(legacyArea) && /^\d{5,6}$/.test(addressText)) {
+    return addressText;
+  }
   if (addressText.length > 0 && /[A-Za-z]/.test(addressText)) {
     return addressText.toUpperCase();
   }
@@ -198,7 +201,7 @@ export function normalizeStoredRegister(value: unknown, protocol: Protocol): Reg
   if (tagName.length === 0) return null;
 
   return {
-    id: id(),
+    id: toText(value.id) || id(),
     tagName,
     address: inferCanonicalAddress(protocol, value.address, value.area),
     value: toText(value.value),
@@ -236,7 +239,7 @@ export function normalizeStoredProfile(value: unknown): DeviceProfile | null {
             .map((item) => normalizeStoredRegister(item, protocol))
             .filter((item): item is RegisterRow => item !== null)
         : [];
-      return { id: id(), name, registers };
+      return { id: toText(table.id) || id(), name, registers };
     })
     .filter((table): table is DeviceProfile['watchTables'][number] => table !== null);
 
@@ -247,7 +250,7 @@ export function normalizeStoredProfile(value: unknown): DeviceProfile | null {
   const stationNo = value.stationNo !== undefined ? Number(value.stationNo) : undefined;
 
   return {
-    id: id(),
+    id: toText(value.id) || id(),
     name,
     protocol,
     host,

@@ -23,7 +23,9 @@ builder.Services.AddSingleton<CrudService>();
 builder.Services.AddSingleton<PlcAddressParser>();
 builder.Services.AddSingleton<ReadPackPlanner>();
 builder.Services.AddSingleton<PlcReadExecutor>();
-builder.Services.AddSingleton<IPlcAdapter, FluentModbusAdapter>();
+builder.Services.AddSingleton<IPlcAdapter>(services => new FluentModbusAdapter(
+    services.GetRequiredService<PlcAddressParser>(),
+    services.GetRequiredService<IHostEnvironment>().IsEnvironment("IntegrationTests")));
 builder.Services.AddSingleton<IPlcAdapter, SiemensS7Adapter>();
 builder.Services.AddSingleton<IPlcAdapter, MitsubishiMcpXAdapter>();
 builder.Services.AddSingleton<IPlcAdapter, DeltaPlcAdapter>();

@@ -8,6 +8,12 @@ interface ThemeContextType {
   toggleTheme: () => void;
 }
 
+declare global {
+  interface Window {
+    electronAPI?: { setTheme: (theme: ThemeMode) => void };
+  }
+}
+
 const ThemeContext = createContext<ThemeContextType>({
   mode: 'light',
   toggleTheme: () => {},
@@ -29,9 +35,7 @@ export const AppThemeProvider: React.FC<{ children: ReactNode }> = ({ children }
       }
 
       // Sync with Electron native window if applicable
-      if (typeof window !== 'undefined' && (window as any).electronAPI) {
-        (window as any).electronAPI.setTheme(newMode);
-      }
+      window.electronAPI?.setTheme(newMode);
       
       return newMode;
     });

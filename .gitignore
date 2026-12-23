@@ -2,6 +2,11 @@
 app-shell/node_modules/
 backend/bin/
 backend/obj/
+desktop/**/bin/
+desktop/**/obj/
+tests/**/bin/
+tests/**/obj/
+artifacts/
 backend/tests/
 docs/
 node_modules/
@@ -21,3 +26,4 @@ build/
 *.exe
 *.dll
 *.pdb
+!/libs/DBI.Drivers.*.dll

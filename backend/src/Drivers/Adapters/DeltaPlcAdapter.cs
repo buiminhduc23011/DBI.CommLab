@@ -4,182 +4,98 @@ using DBI.Drivers.Delta.PLC;
 
 namespace Backend.Drivers.Adapters;
 
-public sealed class DeltaPlcAdapter : IPlcAdapter
+public sealed class DeltaPlcAdapter(PlcAddressParser parser) : IPlcAdapter
 {
-    private readonly Dictionary<string, DeltaClient> _clients = new(StringComparer.OrdinalIgnoreCase);
-    private readonly PlcAddressParser _parser;
+    private readonly Dictionary<string, ModbusChannel> _clients = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _sync = new();
-
-    public DeltaPlcAdapter(PlcAddressParser parser)
-    {
-        _parser = parser;
-    }
 
     public string DriverKey => "dbi-drivers";
 
-    public Task ConnectAsync(PlcConnectionConfig config, CancellationToken cancellationToken)
+    public async Task ConnectAsync(PlcConnectionConfig config, CancellationToken cancellationToken)
     {
-        var host = config.Endpoint.Host ?? throw new PlcDriverException("Host is required.");
-        var port = config.Endpoint.Port ?? 502;
-        var unitId = config.Endpoint.UnitId ?? (byte)1;
-        var connectionType = config.Protocol switch
+        var client = new ModbusChannel();
+        try
         {
-            "Delta AS" => DeltaConnectionType.TcpAS,
-            "Delta DVP" => DeltaConnectionType.TcpDVP,
-            _ => throw new PlcDriverException($"Unsupported Delta protocol '{config.Protocol}'.")
-        };
-
-        lock (_sync)
-        {
-            if (_clients.TryGetValue(config.Id, out var existing) && existing.IsConnected)
+            await client.ConnectAsync(config.Endpoint, cancellationToken).ConfigureAwait(false);
+            lock (_sync)
             {
-                return Task.CompletedTask;
+                if (_clients.Remove(config.Id, out var previous)) previous.Dispose();
+                _clients[config.Id] = client;
             }
-
-            existing?.Dispose();
-            var client = new DeltaClient(host, port, connectionType, unitId);
-            client.Connect();
-            _clients[config.Id] = client;
         }
-
-        return Task.CompletedTask;
+        catch { client.Dispose(); throw; }
     }
 
     public Task DisconnectAsync(PlcConnectionConfig config, CancellationToken cancellationToken)
     {
         lock (_sync)
-        {
-            if (_clients.Remove(config.Id, out var client))
-            {
-                try
-                {
-                    client.Disconnect();
-                }
-                finally
-                {
-                    client.Dispose();
-                }
-            }
-        }
-
+            if (_clients.Remove(config.Id, out var client)) client.Dispose();
         return Task.CompletedTask;
     }
 
-    public Task<PackExecutionResult> ReadPackAsync(PlcConnectionConfig config, ReadPack pack, CancellationToken cancellationToken)
+    public static int Offset(string protocol, string device, int index)
     {
-        var client = GetClient(config.Id);
-        return Task.FromResult(pack.PackUnitKind == PlcPackUnitKind.Bit
-            ? new PackExecutionResult(DateTimeOffset.UtcNow, Bits: ReadBits(client, pack), DriverRequestCount: 1)
-            : new PackExecutionResult(DateTimeOffset.UtcNow, Words: ReadWords(client, pack), DriverRequestCount: 1));
+        var area = device switch
+        {
+            "T" or "TN" or "TS" => "T",
+            "C" or "CN" or "CS" => "C",
+            "M" or "X" or "Y" or "S" or "D" => device,
+            _ => throw new ArgumentException("This device is not supported by the Delta driver.")
+        };
+        var model = protocol switch
+        {
+            "Delta AS" => DeltaConnectionType.TcpAS,
+            "Delta DVP" => DeltaConnectionType.TcpDVP,
+            _ => throw new ArgumentException("Unsupported Delta model.")
+        };
+        // Only the contiguous DVP base regions are unambiguous for an unspecified CPU.
+        // The library would map M1536 to 0x0E00, also the address of CS0.
+        if (model == DeltaConnectionType.TcpDVP &&
+            (area == "M" && index >= 1536 || area == "D" && index >= 4096))
+            throw new ArgumentException("Unsupported extended DVP region. Use M0–1535 or D0–4095.");
+        return DeltaAddressMap.GetAddress(area, index, model);
     }
 
-    public Task<PlcWriteResponse> WriteAsync(PlcConnectionConfig config, PlcWriteRequest request, CancellationToken cancellationToken)
+    public Task<PackExecutionResult> ReadPackAsync(PlcConnectionConfig config, ReadPack pack, CancellationToken ct)
     {
         var client = GetClient(config.Id);
-        var normalized = _parser.Parse(config, new ReadItemRequest("write", request.Address, request.DataType, "W"));
+        int start = Offset(config.Protocol, pack.DeviceCode, pack.StartUnit);
+        Offset(config.Protocol, pack.DeviceCode, pack.EndUnit);
+        int function = pack.DeviceCode == "X" ? 2 : pack.PackUnitKind == PlcPackUnitKind.Bit ? 1 : 3;
+        return client.ReadAsync(config.Endpoint.UnitId ?? 1, function, start, pack.UnitCount, ct);
+    }
 
+    public async Task<PlcWriteResponse> WriteAsync(PlcConnectionConfig config, PlcWriteRequest request, CancellationToken ct)
+    {
+        var client = GetClient(config.Id);
+        var address = parser.Parse(config, new ReadItemRequest("write", request.Address, request.DataType, "W"));
         try
         {
-            if (normalized.PackUnitKind == PlcPackUnitKind.Bit)
-            {
-                var values = request.Values.Select(ParseBool).ToArray();
-                WriteBits(client, normalized.DeviceCode, normalized.StartUnit, values);
-            }
+            if (address.DeviceCode is not ("D" or "M" or "S") || request.Values.Count == 0)
+                throw new PlcDriverException("Unsupported Delta write destination.");
+            var last = checked(address.StartUnit + address.UnitSpan * request.Values.Count - 1);
+            Offset(config.Protocol, address.DeviceCode, last);
+            var start = Offset(config.Protocol, address.DeviceCode, address.StartUnit);
+            byte unit = config.Endpoint.UnitId ?? 1;
+            if (address.IsBit)
+                await client.WriteBitsAsync(unit, start, request.Values.Select(FluentModbusAdapter.ParseBool).ToArray(),
+                    true, ct).ConfigureAwait(false);
             else
             {
-                WriteWords(client, normalized.DeviceCode, normalized.StartUnit, normalized.DataType, request.Values);
+                var words = FluentModbusAdapter.EncodeWords(address.DataType, request.Values);
+                // Match Delta DoubleWordConverter and FloatConverter: low register first.
+                if (address.UnitSpan == 2)
+                    for (int i = 0; i < words.Length; i += 2) (words[i], words[i+1]) = (words[i+1], words[i]);
+                await client.WriteWordsAsync(unit, start, words, true, ct).ConfigureAwait(false);
             }
-
-            return Task.FromResult(new PlcWriteResponse(true, DateTimeOffset.UtcNow));
+            return new(true, DateTimeOffset.UtcNow);
         }
-        catch (Exception ex)
-        {
-            return Task.FromResult(new PlcWriteResponse(false, DateTimeOffset.UtcNow, ex.Message));
-        }
+        catch (Exception ex) { return new(false, DateTimeOffset.UtcNow, ex.Message); }
     }
 
-    private static IReadOnlyList<bool> ReadBits(DeltaClient client, ReadPack pack)
+    private ModbusChannel GetClient(string connectionId)
     {
-        return pack.DeviceCode switch
-        {
-            "M" => client.ReadM(pack.StartUnit, pack.UnitCount),
-            "X" => client.ReadX(pack.StartUnit, pack.UnitCount),
-            "Y" => client.ReadY(pack.StartUnit, pack.UnitCount),
-            "S" => client.ReadS(pack.StartUnit, pack.UnitCount),
-            "TS" => client.ReadTStatus(pack.StartUnit, pack.UnitCount),
-            "CS" => client.ReadCStatus(pack.StartUnit, pack.UnitCount),
-            _ => throw new PlcDriverException($"Unsupported Delta bit area '{pack.DeviceCode}'.")
-        };
-    }
-
-    private static IReadOnlyList<ushort> ReadWords(DeltaClient client, ReadPack pack)
-    {
-        return pack.DeviceCode switch
-        {
-            "D" => client.ReadD(pack.StartUnit, pack.UnitCount).Select(v => unchecked((ushort)v)).ToArray(),
-            "T" or "TN" => client.ReadT(pack.StartUnit, pack.UnitCount).Select(v => unchecked((ushort)v)).ToArray(),
-            "C" or "CN" => client.ReadC(pack.StartUnit, pack.UnitCount).Select(v => unchecked((ushort)v)).ToArray(),
-            _ => throw new PlcDriverException($"Unsupported Delta word area '{pack.DeviceCode}'.")
-        };
-    }
-
-    private static void WriteBits(DeltaClient client, string deviceCode, int start, bool[] values)
-    {
-        switch (deviceCode)
-        {
-            case "M": client.WriteM(start, values); break;
-            case "Y": client.WriteY(start, values); break;
-            case "S": client.WriteS(start, values); break;
-            default: throw new PlcDriverException($"Write is not supported for Delta area '{deviceCode}'.");
-        }
-    }
-
-    private static void WriteWords(DeltaClient client, string deviceCode, int start, PlcValueDataType dataType, IReadOnlyList<string> values)
-    {
-        if (deviceCode != "D")
-        {
-            throw new PlcDriverException($"Write is only enabled for Delta D area in v1, not '{deviceCode}'.");
-        }
-
-        switch (dataType)
-        {
-            case PlcValueDataType.Int16:
-            case PlcValueDataType.UInt16:
-                client.WriteD(start, values.Select(v => short.Parse(v)).ToArray());
-                break;
-            case PlcValueDataType.Int32:
-            case PlcValueDataType.UInt32:
-                client.WriteDIntArray(start, values.Select(v => int.Parse(v)).ToArray());
-                break;
-            case PlcValueDataType.Float:
-                client.WriteFloatArray(start, values.Select(v => float.Parse(v)).ToArray());
-                break;
-            default:
-                throw new PlcDriverException($"Unsupported Delta write data type '{dataType}'.");
-        }
-    }
-
-    private DeltaClient GetClient(string connectionId)
-    {
-        lock (_sync)
-        {
-            if (_clients.TryGetValue(connectionId, out var client))
-            {
-                return client;
-            }
-        }
-
-        throw new PlcDriverException($"Connection '{connectionId}' not found.");
-    }
-
-    private static bool ParseBool(string value)
-    {
-        return value.Trim() switch
-        {
-            "1" => true,
-            "0" => false,
-            _ when bool.TryParse(value, out var parsed) => parsed,
-            _ => throw new PlcDriverException($"Cannot parse bool value '{value}'.")
-        };
+        lock (_sync) return _clients.TryGetValue(connectionId, out var client)
+            ? client : throw new PlcDriverException("Missing Delta connection.");
     }
 }

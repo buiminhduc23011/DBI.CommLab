@@ -1,8 +1,30 @@
+<p align="center">
+  <img src="docs/images/hero.svg" alt="DBI.CommTest" width="100%">
+</p>
+
+<p align="center"><img alt="WPF · .NET 10" src="https://img.shields.io/badge/WPF%20·%20.NET%2010-512BD4?style=for-the-badge&logo=dotnet&logoColor=white"> <img alt="Windows x64" src="https://img.shields.io/badge/Windows%20x64-0078D4?style=for-the-badge&logo=windows&logoColor=white"> <img alt="PLC Watch Table" src="https://img.shields.io/badge/PLC%20Watch%20Table-0F766E?style=for-the-badge"> <img alt="MQTT Explorer" src="https://img.shields.io/badge/MQTT%20Explorer-F59E0B?style=for-the-badge"></p>
+
+---
+
 # DBI.CommLab
 
 **Watch Table PLC và MQTT Explorer trong cùng một cửa sổ — ứng dụng desktop Windows chạy hoàn toàn offline cho kỹ sư tự động hóa.**
 
 DBI.CommLab 2.0 là ứng dụng WPF/.NET 10 gộp driver PLC, bảng giám sát thanh ghi và công cụ soi MQTT vào một chương trình native. Không cần trình duyệt, web server, Node.js hay backend chạy nền: dữ liệu workspace nằm cục bộ, mở ứng dụng là làm việc ngay cả khi chưa kết nối thiết bị.
+
+## Giao diện
+
+<p align="center"><img src="docs/images/comlab-watch.png" alt="DBI.CommLab — Watch Table PLC" width="100%"></p>
+
+<p align="center"><em>DBI.CommLab — Watch Table PLC</em></p>
+
+<p align="center"><img src="docs/images/comlab-mqtt.png" alt="DBI.CommLab — MQTT Explorer" width="100%"></p>
+
+<p align="center"><em>DBI.CommLab — MQTT Explorer</em></p>
+
+<p align="center"><img src="docs/images/comlab-split.png" alt="DBI.CommLab — chia cửa sổ cạnh nhau" width="100%"></p>
+
+<p align="center"><em>DBI.CommLab — chia cửa sổ cạnh nhau</em></p>
 
 ## Tính năng nổi bật
 

@@ -9,6 +9,8 @@ tests/**/obj/
 artifacts/
 backend/tests/
 docs/
+!docs/images/
+!docs/images/**
 node_modules/
 plans/
 scripts/

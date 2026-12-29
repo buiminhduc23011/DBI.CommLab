@@ -1,11 +1,3 @@
-<p align="center">
-  <img src="docs/images/hero.svg" alt="DBI.CommTest" width="100%">
-</p>
-
-<p align="center"><img alt="WPF · .NET 10" src="https://img.shields.io/badge/WPF%20·%20.NET%2010-512BD4?style=for-the-badge&logo=dotnet&logoColor=white"> <img alt="Windows x64" src="https://img.shields.io/badge/Windows%20x64-0078D4?style=for-the-badge&logo=windows&logoColor=white"> <img alt="PLC Watch Table" src="https://img.shields.io/badge/PLC%20Watch%20Table-0F766E?style=for-the-badge"> <img alt="MQTT Explorer" src="https://img.shields.io/badge/MQTT%20Explorer-F59E0B?style=for-the-badge"></p>
-
----
-
 # DBI.CommLab
 
 **Watch Table PLC và MQTT Explorer trong cùng một cửa sổ — ứng dụng desktop Windows chạy hoàn toàn offline cho kỹ sư tự động hóa.**

@@ -8,7 +8,7 @@ tests/**/bin/
 tests/**/obj/
 artifacts/
 backend/tests/
-docs/
+docs/*
 !docs/images/
 !docs/images/**
 node_modules/
